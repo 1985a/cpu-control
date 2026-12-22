@@ -156,7 +156,11 @@ esos datos.
 
 `make test` simula un Ryzen 5 5500 (con y sin ryzen_smu), un 5950X y un 7800X3D, y un SMU
 que rechaza el Curve Optimizer. `make lint` pasa ruff con la configuración de
-`pyproject.toml`.
+`pyproject.toml`. `make icons` regenera los iconos simbólicos de `data/icons` con
+`tools/make-icons.py`.
+
+Los iconos de la interfaz (`cpuc-*-symbolic`) son SVG hechos solo con rellenos: GTK los
+recolorea según el estado (verde, ámbar, rojo) igual que los de Adwaita.
 
 La parte que corre como root (`helper.py` y `daemon.py`) valida cada valor contra los
 límites que el servicio midió en el hardware, ignora las variables de entorno de prueba y

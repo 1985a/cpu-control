@@ -101,7 +101,6 @@ class LineChart(Gtk.DrawingArea):
     def __init__(self, color: str, unit: str, fixed_max: float | None = None, height: int = 130):
         super().__init__(content_height=height, hexpand=True)
         self.color = rgb(color)
-        self.fill = rgb(color, 0.10)
         self.unit = unit
         self.fixed_max = fixed_max
         self.points: list[tuple[float, float]] = []
@@ -170,7 +169,10 @@ class LineChart(Gtk.DrawingArea):
             cr.line_to(x, y)
         cr.line_to(pts[-1][0], top + ph)
         cr.close_path()
-        cr.set_source_rgba(*self.fill)
+        fill = cairo.LinearGradient(0, top, 0, top + ph)
+        fill.add_color_stop_rgba(0, *self.color[:3], 0.28)
+        fill.add_color_stop_rgba(1, *self.color[:3], 0.0)
+        cr.set_source(fill)
         cr.fill()
         cr.set_line_width(2)
         cr.set_line_join(cairo.LINE_JOIN_ROUND)
@@ -180,3 +182,11 @@ class LineChart(Gtk.DrawingArea):
         cr.set_source_rgba(*self.color)
         cr.stroke()
         cr.restore()
+        # punto en el valor actual, con halo
+        x, y = pts[-1]
+        cr.arc(x, y, 6, 0, 2 * math.pi)
+        cr.set_source_rgba(*self.color[:3], 0.2)
+        cr.fill()
+        cr.arc(x, y, 3, 0, 2 * math.pi)
+        cr.set_source_rgba(*self.color)
+        cr.fill()

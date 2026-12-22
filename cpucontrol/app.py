@@ -4,6 +4,7 @@ from __future__ import annotations
 import csv
 import datetime as dt
 import json
+import math
 import os
 import shutil
 import sys
@@ -13,6 +14,7 @@ from typing import ClassVar
 
 os.environ["GDK_BACKEND"] = "wayland"
 
+import cairo
 import gi
 
 gi.require_version("Gtk", "4.0")
@@ -64,7 +66,6 @@ window.cpu { background-color: #0e1014; color: #e8ecf1; }
 .core-card.best { border-color: #ff7a45; }
 .core-name { font-size: 13px; font-weight: 600; }
 .core-freq { font-family: "JetBrains Mono", monospace; font-size: 19px; font-weight: 600; }
-.star { color: #ff7a45; font-size: 14px; }
 .spec-row { border-bottom: 1px solid #222831; padding: 6px 0; }
 .limiter { background-color: #1b2028; border-radius: 10px; padding: 10px 12px; }
 .statusbar { background-color: #101318; border-top: 1px solid #252b34; padding: 6px 16px; color: #8b95a3;
@@ -72,22 +73,116 @@ window.cpu { background-color: #0e1014; color: #e8ecf1; }
 .check-row { padding: 10px 4px; border-bottom: 1px solid #222831; }
 .fix { background-color: #0e1014; border: 1px solid #252b34; border-radius: 8px; padding: 8px 10px;
        font-family: "JetBrains Mono", monospace; font-size: 12px; color: #e8ecf1; }
-.icon-ok { color: #3ddc97; } .icon-warn { color: #ffc77a; } .icon-error { color: #ff8a8a; }
-.icon-info { color: #6aa8ff; }
 .unavailable { color: #ffc77a; font-size: 12px; }
-.result-ok { color: #7ff0bd; } .result-err { color: #ff9b9b; }
 .co-row { background-color: #1b2028; border-radius: 10px; padding: 4px 10px; }
 .preset { background-color: #1b2028; border: 1px solid #2c333e; border-radius: 12px; padding: 12px 14px; }
 .preset.rec { border-color: #ff7a45; }
 .preset-name { font-weight: 600; font-size: 14px; }
 .warnbox { background-color: #2a2116; color: #ffd9a3; border-radius: 10px; padding: 10px 12px; }
+
+/* --- estética moderna: insignias con icono, chips, degradados y transiciones --- */
+.tone-accent { color: #ff7a45; } .tone-green { color: #3ddc97; } .tone-orange { color: #ffb454; }
+.tone-blue { color: #6aa8ff; } .tone-pink { color: #f472b6; } .tone-violet { color: #a78bfa; }
+.tone-red { color: #f87171; } .tone-muted { color: #8b95a3; }
+.badge { border-radius: 11px; background-color: #1f252e; color: #9aa4b2; }
+.badge.big { border-radius: 20px; }
+.badge.small-badge { border-radius: 8px; }
+.badge.accent { background-color: rgba(255, 122, 69, 0.14); color: #ff8a5c; }
+.badge.orange { background-color: rgba(255, 180, 84, 0.13); color: #ffb454; }
+.badge.blue { background-color: rgba(106, 168, 255, 0.13); color: #6aa8ff; }
+.badge.pink { background-color: rgba(244, 114, 182, 0.13); color: #f472b6; }
+.badge.violet { background-color: rgba(167, 139, 250, 0.14); color: #c4b5fd; }
+.badge.ok { background-color: rgba(61, 220, 151, 0.13); color: #3ddc97; }
+.badge.warn { background-color: rgba(255, 199, 122, 0.13); color: #ffc77a; }
+.badge.fail, .badge.error { background-color: rgba(248, 113, 113, 0.15); color: #ff8a8a; }
+.badge.idle, .badge.info { background-color: rgba(106, 168, 255, 0.12); color: #9fc4ff; }
+.step-num { font-family: "JetBrains Mono", monospace; font-weight: 800; font-size: 13px; }
+.tile, .panel, .badge, .pill, .hb-chip, .limiter, .core-card, .preset {
+    transition: border-color 250ms ease, background-color 250ms ease, color 250ms ease; }
+.tile:hover, .preset:hover { background-color: #1a1f26; }
+.tile.warn { border-color: #5a4524;
+             background-image: linear-gradient(160deg, rgba(255, 199, 122, 0.08), rgba(255, 199, 122, 0) 55%); }
+.tile.fail { border-color: #6a2a2f;
+             background-image: linear-gradient(160deg, rgba(248, 113, 113, 0.10), rgba(248, 113, 113, 0) 55%); }
+.bar progress { background-image: linear-gradient(90deg, rgba(255, 122, 69, 0.55), #ff7a45); }
+.bar.orange progress { background-image: linear-gradient(90deg, rgba(255, 180, 84, 0.55), #ffb454); }
+.bar.pink progress { background-image: linear-gradient(90deg, rgba(244, 114, 182, 0.55), #f472b6); }
+.bar.blue progress { background-image: linear-gradient(90deg, rgba(106, 168, 255, 0.55), #6aa8ff); }
+.bar.violet progress { background-image: linear-gradient(90deg, rgba(167, 139, 250, 0.55), #a78bfa); }
+.hero { background: linear-gradient(135deg, #2a170f 0%, #161a20 58%); border: 1px solid #4a2a1c;
+        border-radius: 16px; padding: 18px 20px; }
+.hero-glow { background: radial-gradient(circle, rgba(255, 122, 69, 0.20), rgba(255, 122, 69, 0) 70%);
+             border-radius: 999px; }
+.kicker { color: #ff8a5c; font-size: 11px; font-weight: 700; letter-spacing: 1.5px; }
+.cpu-title { font-size: 24px; font-weight: 800; }
+.page-title { font-size: 20px; font-weight: 700; }
+.page-sub { color: #9aa4b2; }
+.section-icon { color: #ff7a45; }
+.pill image { color: #ff8a5c; }
+.pill.ok image { color: #7ff0bd; }
+.pill.warn image { color: #ffc77a; }
+.pill.violet { background-color: rgba(167, 139, 250, 0.14); color: #c4b5fd; }
+.pill.violet image { color: #c4b5fd; }
+.pill.blue { background-color: rgba(106, 168, 255, 0.13); color: #9fc4ff; }
+.pill.blue image { color: #9fc4ff; }
+.big-button { padding: 8px 16px; font-weight: 600; }
+.limiter { border: 1px solid transparent; }
+.limiter.ok { background-color: rgba(61, 220, 151, 0.08); border-color: rgba(61, 220, 151, 0.25); }
+.limiter.warn { background-color: rgba(255, 199, 122, 0.08); border-color: rgba(255, 199, 122, 0.30); }
+.limiter.idle { background-color: rgba(106, 168, 255, 0.07); border-color: rgba(106, 168, 255, 0.22); }
+.key-icon { color: #8b95a3; }
+.mode-btn image { margin-right: 2px; }
+.core-card:hover { background-color: #20262f; }
+.core-card.best { background-image: linear-gradient(160deg, rgba(255, 122, 69, 0.12), rgba(255, 122, 69, 0) 60%); }
+.group-title { color: #8b95a3; font-size: 11px; font-weight: 700; letter-spacing: 1px; }
+.preset.rec { background-image: linear-gradient(160deg, rgba(255, 122, 69, 0.10), rgba(255, 122, 69, 0) 60%); }
+.check-row { transition: background-color 200ms ease; border-radius: 8px; }
+.check-row:hover { background-color: #1a1f26; }
+.fix-box { background-color: #0e1014; border: 1px solid #252b34; border-radius: 8px; padding: 2px 2px 2px 10px; }
+.fix-box .fix { border: none; background-color: transparent; padding: 6px 0; }
+.fix-box image { color: #8b95a3; }
+.log-row { padding: 3px 0; }
+
+/* barra lateral */
+.sidebar row { margin: 2px 8px; transition: background-color 200ms ease, color 200ms ease; }
+.sidebar row:hover { background-color: #171b21; }
+.sidebar row:selected { box-shadow: inset 3px 0 #ff7a45; }
+.sidebar list { background-color: transparent; }
+.side-title { color: #6b7482; font-size: 11px; font-weight: 600; letter-spacing: 1px; margin: 16px 20px 4px 20px; }
+.side-card { background-color: #14181e; border: 1px solid #252b34; border-radius: 12px; padding: 10px 12px;
+             margin: 10px; }
+.side-stat { font-family: "JetBrains Mono", monospace; font-size: 12px; color: #c7cfda; }
+.side-stat-key { color: #8b95a3; font-size: 11px; }
+
+/* barra de título */
+.cpu headerbar { background-image: linear-gradient(180deg, #151920, #12151a);
+                 box-shadow: inset 0 -1px #252b34, inset 0 -2px rgba(255, 122, 69, 0.07); }
+.brand { font-size: 15px; font-weight: 800; letter-spacing: 0.5px; }
+.brand-sub { font-size: 10px; color: #8b95a3; letter-spacing: 0.5px; }
+.hb-chip { border-radius: 999px; padding: 3px 12px 3px 4px; font-size: 12px; font-weight: 600;
+           background-color: #1b2028; border: 1px solid #2c333e; color: #c7cfda; }
+.hb-dot { border-radius: 999px; background-color: #2c333e; color: #c7cfda; }
+.hb-chip.ok { background-color: rgba(61, 220, 151, 0.09); border-color: rgba(61, 220, 151, 0.32); color: #7ff0bd; }
+.hb-chip.ok .hb-dot { background-color: #3ddc97; color: #0b1d15; }
+.hb-chip.warn { background-color: rgba(255, 199, 122, 0.09); border-color: rgba(255, 199, 122, 0.32);
+                color: #ffd9a3; }
+.hb-chip.warn .hb-dot { background-color: #ffc77a; color: #2a1c08; }
+.hb-chip.fail { background-color: rgba(248, 113, 113, 0.12); border-color: rgba(248, 113, 113, 0.45);
+                color: #ffb3b3; }
+.hb-chip.fail .hb-dot { background-color: #f87171; color: #2a0b0b; }
+.hb-chip.accent { background-color: rgba(255, 122, 69, 0.10); border-color: rgba(255, 122, 69, 0.35);
+                  color: #ffc2a8; }
+.hb-chip.accent .hb-dot { background-color: #ff7a45; color: #1a0d07; }
+.hb-chip.plain .hb-dot { background-color: transparent; color: #ff7a45; }
+.statusbar image { color: #ff7a45; }
+.statusbar.recording image { color: #f87171; }
 """
 CSS_ACCENT_OLD = "@define-color accent_bg_color #ff7a45; @define-color accent_color #ff8a5c; " \
                  "@define-color accent_fg_color #1a0d07;"
 CSS_ACCENT_VARS = ":root { --accent-bg-color: #ff7a45; --accent-color: #ff8a5c; --accent-fg-color: #1a0d07; }"
 
-ICONS = {"ok": "emblem-ok-symbolic", "warn": "dialog-warning-symbolic", "error": "dialog-error-symbolic",
-         "info": "dialog-information-symbolic"}
+ICONS = {"ok": "cpuc-ok-symbolic", "warn": "cpuc-warn-symbolic", "error": "cpuc-fail-symbolic",
+         "info": "cpuc-info-symbolic"}
 
 
 def fmt(v, suffix="", digits=0, none="—"):
@@ -111,11 +206,134 @@ def clear(box: Gtk.Widget):
         child = nxt
 
 
-def panel(title: str | None = None, spacing=12) -> Gtk.Box:
+def panel(title: str | None = None, spacing=12, icon_name: str | None = None) -> Gtk.Box:
     b = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=spacing, css_classes=["panel"])
     if title:
-        b.append(lbl(title, ["section-title"]))
+        b.append(section_title(title, icon_name))
     return b
+
+
+# --- piezas de presentación (solo aspecto; no guardan estado del procesador) ---
+def icon(name: str, size=16, css=()) -> Gtk.Image:
+    im = Gtk.Image.new_from_icon_name(name)
+    im.set_pixel_size(size)
+    for c in css:
+        im.add_css_class(c)
+    return im
+
+
+def section_title(title: str, icon_name: str | None = None) -> Gtk.Widget:
+    if not icon_name:
+        return lbl(title, ["section-title"])
+    row = Gtk.Box(spacing=8)
+    row.append(icon(icon_name, 16, ["section-icon"]))
+    row.append(lbl(title, ["section-title"]))
+    return row
+
+
+BADGE_KINDS = ("accent", "orange", "blue", "pink", "violet", "ok", "warn", "fail", "error", "idle", "info")
+
+
+def badge(icon_name: str, kind="", size=18, extra=()) -> Gtk.Box:
+    """Icono centrado en un cuadro redondeado con el color de su tipo o estado."""
+    b = Gtk.Box(css_classes=["badge"] + ([kind] if kind else []) + list(extra),
+                valign=Gtk.Align.CENTER, halign=Gtk.Align.CENTER)
+    side = 64 if "big" in extra else (26 if "small-badge" in extra else 36)
+    b.img = icon(icon_name, size)
+    b.img.set_size_request(side, side)
+    b.append(b.img)
+    return b
+
+
+def set_badge(b: Gtk.Box, icon_name: str | None = None, kind: str | None = None) -> None:
+    if icon_name:
+        b.img.set_from_icon_name(icon_name)
+    if kind is not None:
+        for k in BADGE_KINDS:
+            b.remove_css_class(k)
+        if kind:
+            b.add_css_class(kind)
+
+
+def step_badge(n: int) -> Gtk.Box:
+    """Número de paso dentro de una insignia (Asistente OC)."""
+    b = Gtk.Box(css_classes=["badge", "accent", "small-badge"], valign=Gtk.Align.CENTER)
+    t = lbl(str(n), ["step-num"], xalign=0.5)
+    t.set_size_request(26, 26)
+    b.append(t)
+    return b
+
+
+def numbered_title(n: int, title: str) -> Gtk.Box:
+    row = Gtk.Box(spacing=10)
+    row.append(step_badge(n))
+    row.append(lbl(title, ["section-title"], valign=Gtk.Align.CENTER))
+    return row
+
+
+def page_header(title: str, subtitle: str, icon_name: str) -> Gtk.Box:
+    row = Gtk.Box(spacing=14, hexpand=True)
+    row.append(badge(icon_name, "accent", 20))
+    col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, valign=Gtk.Align.CENTER)
+    col.append(lbl(title, ["page-title"]))
+    col.append(lbl(subtitle, ["page-sub"], wrap=True))
+    row.append(col)
+    return row
+
+
+def icon_pill(icon_name: str, text: str, kind="") -> Gtk.Box:
+    b = Gtk.Box(spacing=5, css_classes=["pill"] + ([kind] if kind else []), valign=Gtk.Align.CENTER)
+    b.append(icon(icon_name, 12))
+    b.append(lbl(text))
+    return b
+
+
+def icon_button(text: str, icon_name: str, css=(), **kw) -> Gtk.Button:
+    b = Gtk.Button(css_classes=list(css), **kw)
+    b.set_child(Adw.ButtonContent(icon_name=icon_name, label=text))
+    return b
+
+
+def set_button_label(b: Gtk.Button, text: str) -> None:
+    """Cambia el texto de un botón hecho con icon_button sin perder el icono."""
+    b.get_child().set_label(text)
+
+
+def result_icon(ok: bool) -> Gtk.Image:
+    return icon("cpuc-ok-symbolic" if ok else "cpuc-fail-symbolic", 14, ["tone-green" if ok else "tone-red"])
+
+
+def hb_chip(icon_name: str, text: str, kind="") -> Gtk.Box:
+    """Insignia de la barra de título: icono en un punto de color + texto."""
+    b = Gtk.Box(spacing=7, css_classes=["hb-chip"] + ([kind] if kind else []), valign=Gtk.Align.CENTER)
+    dot = Gtk.Box(css_classes=["hb-dot"], valign=Gtk.Align.CENTER)
+    b.img = icon(icon_name, 11)
+    b.img.set_size_request(20, 20)
+    dot.append(b.img)
+    b.append(dot)
+    b.txt = lbl(text, ["mono"], ellipsize=Pango.EllipsizeMode.END, max_width_chars=28)
+    b.append(b.txt)
+    return b
+
+
+def set_hb_chip(b: Gtk.Box, icon_name: str | None = None, text: str | None = None, kind: str | None = None):
+    if icon_name:
+        b.img.set_from_icon_name(icon_name)
+    if text is not None and b.txt.get_label() != text:
+        b.txt.set_label(text)
+    if kind is not None:
+        classes = ["hb-chip"] + ([kind] if kind else [])
+        if b.get_css_classes() != classes:  # se llama cada muestra: no re-estilizar sin cambios
+            b.set_css_classes(classes)
+
+
+def temp_level(temp, limit) -> str:
+    """'' normal, 'warn' a 10 °C o menos del límite térmico, 'fail' al alcanzarlo."""
+    if temp is None or not limit:
+        return ""
+    if temp >= limit:
+        return "fail"
+    return "warn" if temp >= limit - 10 else ""
 
 
 def scrolled(child) -> Gtk.ScrolledWindow:
@@ -131,9 +349,13 @@ def page_box() -> Gtk.Box:
 
 # --- Widgets ---------------------------------------------------------------
 class Tile(Gtk.Box):
-    def __init__(self, title: str, color_css: str):
+    def __init__(self, title: str, color_css: str, icon_name: str | None = None):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=4, css_classes=["tile"], hexpand=True)
-        self.append(lbl(title, ["tile-title"]))
+        head = Gtk.Box(spacing=8)
+        if icon_name:
+            head.append(badge(icon_name, color_css or "accent", 13, ["small-badge"]))
+        head.append(lbl(title, ["tile-title"], valign=Gtk.Align.CENTER, ellipsize=Pango.EllipsizeMode.END))
+        self.append(head)
         self.value = lbl("—", ["tile-value"])
         self.append(self.value)
         self.bar = Gtk.ProgressBar(css_classes=["bar", color_css], margin_top=4)
@@ -147,6 +369,14 @@ class Tile(Gtk.Box):
         self.bar.set_fraction(max(0.0, min(1.0, frac)) if frac is not None else 0)
         self.sub.set_label(missing or sub)
         self.sub.set_css_classes(["tile-missing"] if missing else ["tile-sub"])
+
+    def set_level(self, level: str) -> None:
+        """Tiñe la tarjeta: '' normal, 'warn' cerca del límite, 'fail' en el límite."""
+        for k in ("warn", "fail"):
+            if k == level:
+                self.add_css_class(k)
+            else:
+                self.remove_css_class(k)
 
 
 class ThreadBars(Gtk.DrawingArea):
@@ -166,12 +396,29 @@ class ThreadBars(Gtk.DrawingArea):
         for i, v in enumerate(self.values):
             x = i * (bw + gap)
             cr.set_source_rgba(*rgb("#252b34"))
-            cr.rectangle(x, 0, bw, h)
+            self._rounded(cr, x, 0, bw, h)
             cr.fill()
             hh = h * max(0.0, min(100.0, v)) / 100
-            cr.set_source_rgba(*rgb(ACCENT, 0.95 if i == 0 else 0.6))
-            cr.rectangle(x, h - hh, bw, hh)
+            if hh < 1:
+                continue
+            # degradado vertical: color pleno arriba; el hilo principal más intenso
+            a = 1.0 if i == 0 else 0.7
+            grad = cairo.LinearGradient(0, h - hh, 0, h)
+            grad.add_color_stop_rgba(0, *rgb(ACCENT)[:3], a)
+            grad.add_color_stop_rgba(1, *rgb(ACCENT)[:3], a * 0.45)
+            cr.set_source(grad)
+            self._rounded(cr, x, h - hh, bw, hh)
             cr.fill()
+
+    @staticmethod
+    def _rounded(cr, x, y, w, h, r=4):
+        r = min(r, w / 2, h / 2)
+        cr.new_sub_path()
+        cr.arc(x + w - r, y + r, r, -math.pi / 2, 0)
+        cr.arc(x + w - r, y + h - r, r, 0, math.pi / 2)
+        cr.arc(x + r, y + h - r, r, math.pi / 2, math.pi)
+        cr.arc(x + r, y + r, r, math.pi, 3 * math.pi / 2)
+        cr.close_path()
 
 
 class CoreCard(Gtk.Box):
@@ -180,10 +427,11 @@ class CoreCard(Gtk.Box):
                          css_classes=["core-card"] + (["best"] if best else []))
         self.set_size_request(150, -1)
         top = Gtk.Box(spacing=6)
+        top.append(icon("cpuc-chip-symbolic", 13, ["tone-accent" if best else "key-icon"]))
         top.append(lbl(f"Núcleo {core.index}", ["core-name"], hexpand=True))
         if core.rank:
             if best:
-                star = lbl("★", ["star"])
+                star = icon("cpuc-star-symbolic", 14, ["tone-accent"])
                 star.set_tooltip_text("Mejor núcleo según CPPC")
                 top.append(star)
             else:
@@ -228,19 +476,42 @@ class HomePage(Gtk.Box):
         root = page_box()
         self.append(scrolled(root))
 
+        # Encabezado con el procesador
+        hero = Gtk.Box(spacing=20, css_classes=["hero"])
+        logo = Gtk.Overlay()
+        glow = Gtk.Box(css_classes=["hero-glow"])
+        glow.set_size_request(84, 84)
+        logo.set_child(glow)
+        app_icon = icon(APP_ID, 64)
+        app_icon.set_halign(Gtk.Align.CENTER)
+        app_icon.set_valign(Gtk.Align.CENTER)
+        logo.add_overlay(app_icon)
+        hero.append(logo)
+        col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, hexpand=True, valign=Gtk.Align.CENTER)
+        self.kicker = lbl("", ["kicker"])
+        self.title = lbl("", ["cpu-title"], ellipsize=Pango.EllipsizeMode.END)
+        self.pills = Gtk.Box(spacing=6, margin_top=4)
+        col.append(self.kicker)
+        col.append(self.title)
+        col.append(self.pills)
+        hero.append(col)
+        root.append(hero)
+
         tiles = Gtk.Grid(column_spacing=12, column_homogeneous=True)
-        self.t_temp = Tile("Temperatura", "orange")
-        self.t_clock = Tile("Reloj efectivo", "")
-        self.t_power = Tile("Potencia", "pink")
-        self.t_curr = Tile("Corriente", "blue")
-        self.t_volt = Tile("Voltaje del núcleo", "violet")
+        self.t_temp = Tile("Temperatura", "orange", "cpuc-temp-symbolic")
+        self.t_clock = Tile("Reloj efectivo", "", "cpuc-speed-symbolic")
+        self.t_power = Tile("Potencia", "pink", "cpuc-power-symbolic")
+        self.t_curr = Tile("Corriente", "blue", "cpuc-current-symbolic")
+        self.t_volt = Tile("Voltaje del núcleo", "violet", "cpuc-volt-symbolic")
         for i, t in enumerate((self.t_temp, self.t_clock, self.t_power, self.t_curr, self.t_volt)):
             tiles.attach(t, i, 0, 1, 1)
         root.append(tiles)
 
         self.cores_panel = panel(None, spacing=10)
         head = Gtk.Box(spacing=10)
-        head.append(lbl("Núcleos", ["section-title"], hexpand=True))
+        title = section_title("Núcleos", "cpuc-cores-symbolic")
+        title.set_hexpand(True)
+        head.append(title)
         self.legend = lbl("", ["dim", "small"])
         head.append(self.legend)
         self.cores_panel.append(head)
@@ -249,19 +520,49 @@ class HomePage(Gtk.Box):
         root.append(self.cores_panel)
 
         bottom = Gtk.Box(spacing=16, homogeneous=True)
-        self.info = panel("Procesador", spacing=2)
+        self.info = panel("Procesador", spacing=2, icon_name="cpuc-chip-symbolic")
         self.info_rows = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         self.info.append(self.info_rows)
         bottom.append(self.info)
-        mem = panel("Memoria y fabric", spacing=2)
+        mem = panel("Memoria y fabric", spacing=2, icon_name="cpuc-memory-symbolic")
         self.mem_rows = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         mem.append(self.mem_rows)
         mem.append(Gtk.Box(vexpand=True))
-        self.limiter = lbl("", ["limiter"], wrap=True)
-        mem.append(self.limiter)
+        lim_box = Gtk.Box(spacing=12, css_classes=["limiter"], margin_top=10)
+        self.limiter_badge = badge("cpuc-idle-symbolic", "idle", 16, ["small-badge"])
+        lim_box.append(self.limiter_badge)
+        self.limiter = lbl("", wrap=True, hexpand=True, valign=Gtk.Align.CENTER)
+        lim_box.append(self.limiter)
+        self.limiter_box = lim_box
+        mem.append(lim_box)
         bottom.append(mem)
         root.append(bottom)
         self.cards: list[CoreCard] = []
+
+    def _set_limiter(self, kind: str, icon_name: str, markup: str) -> None:
+        # se llama cada muestra: solo se toca la interfaz si el estado cambió
+        if getattr(self, "_limiter_state", None) == (kind, markup):
+            return
+        self._limiter_state = (kind, markup)
+        set_badge(self.limiter_badge, icon_name, kind)
+        self.limiter_box.set_css_classes(["limiter", kind])
+        self.limiter.set_markup(markup)
+
+    def _hero(self, si: system.SystemInfo) -> None:
+        p, f = si.platform, si.cpufreq
+        self.kicker.set_label(f"AMD · {p.generation.upper()}" if p else "AMD RYZEN")
+        self.title.set_label(si.model_name)
+        clear(self.pills)
+        pills = [("cpuc-cores-symbolic", f"{len(si.cores)} núcleos · {si.threads} hilos", "")]
+        if p:
+            pills += [("cpuc-chip-symbolic", p.codename, ""), ("cpuc-link-symbolic", p.socket, "blue")]
+        if f.driver:
+            pills.append(("cpuc-speed-symbolic", f.driver + (f" ({f.pstate_status})" if f.pstate_status else ""),
+                          "violet"))
+        if si.bios_version and si.bios_version != "—":
+            pills.append(("cpuc-bios-symbolic", f"BIOS {si.bios_version}", ""))
+        for icon_name, text, kind in pills:
+            self.pills.append(icon_pill(icon_name, text, kind))
 
     @staticmethod
     def _rows(box, rows):
@@ -277,12 +578,13 @@ class HomePage(Gtk.Box):
         return vals
 
     def setup(self, si: system.SystemInfo):
+        self._hero(si)
         clear(self.cores_box)
         self.cards = [None] * len(si.cores)
         best = min((c.rank for c in si.cores if c.rank), default=None)
         for gi_, grp in enumerate(si.groups):
             if len(si.groups) > 1:
-                self.cores_box.append(lbl(f"{si.group_label} {gi_}", ["dim", "small"]))
+                self.cores_box.append(lbl(f"{si.group_label} {gi_}".upper(), ["group-title"]))
             fb = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=True, min_children_per_line=3,
                              max_children_per_line=8, column_spacing=10, row_spacing=10)
             for idx in grp:
@@ -315,6 +617,7 @@ class HomePage(Gtk.Box):
         miss_temp = None if x.temp is not None else "Falta k10temp o zenpower"
         self.t_temp.set(fmt(x.temp, " °C"), (x.temp or 0) / tmax, f"Límite {tmax:.0f} °C" +
                         (f" · CCD {', '.join(f'{t:.0f}' for t in x.tccd)}" if x.tccd else ""), miss_temp)
+        self.t_temp.set_level(temp_level(x.temp, tmax))
         hwmax = (si.cpufreq.hw_max_khz or 0) / 1000 or None
         self.t_clock.set(f"{x.freq_avg / 1000:.2f} GHz" if x.freq_avg else "—",
                          (x.freq_avg or 0) / hwmax if hwmax else None,
@@ -348,11 +651,13 @@ class HomePage(Gtk.Box):
         self._rows(self.mem_rows, rows)
         lim_txt = x.limiter()
         if lim_txt:
-            self.limiter.set_markup(f"Limitado por: <b>{GLib.markup_escape_text(lim_txt)}</b>")
+            self._set_limiter("warn", "cpuc-warn-symbolic",
+                              f"Limitado por: <b>{GLib.markup_escape_text(lim_txt)}</b>")
         elif x.ppt:
-            self.limiter.set_markup("Limitado por: <b>nada</b> — rinde dentro de sus límites")
+            self._set_limiter("ok", "cpuc-ok-symbolic", "Limitado por: <b>nada</b> — rinde dentro de sus límites")
         else:
-            self.limiter.set_markup("<span foreground='#9aa4b2'>Sin datos de límites (necesita tabla PM)</span>")
+            self._set_limiter("idle", "cpuc-info-symbolic",
+                              "<span foreground='#9aa4b2'>Sin datos de límites (necesita tabla PM)</span>")
         _ = lim
 
 
@@ -374,6 +679,10 @@ class HistoryPage(Gtk.Box):
     SERIES: ClassVar = [("temp", "Temperatura", ORANGE, "°C", 100), ("power", "Potencia", PINK, "W", None),
               ("freq", "Reloj efectivo promedio", ACCENT, "MHz", None), ("usage", "Uso total", ACCENT, "%", 100),
               ("vcore", "Voltaje del núcleo", VIOLET, "V", 1.6), ("curr", "Corriente del núcleo", BLUE, "A", None)]
+    # icono e insignia de cada serie (solo aspecto)
+    LOOK: ClassVar = {"temp": ("cpuc-temp-symbolic", "orange"), "power": ("cpuc-power-symbolic", "pink"),
+                      "freq": ("cpuc-speed-symbolic", "accent"), "usage": ("cpuc-usage-symbolic", "accent"),
+                      "vcore": ("cpuc-volt-symbolic", "violet"), "curr": ("cpuc-current-symbolic", "blue")}
 
     def __init__(self, win: MainWindow):
         super().__init__(orientation=Gtk.Orientation.VERTICAL)
@@ -382,8 +691,8 @@ class HistoryPage(Gtk.Box):
         root = page_box()
         self.append(scrolled(root))
         bar = Gtk.Box(spacing=10)
-        bar.append(lbl("Historial", ["section-title"], hexpand=True))
-        seg = Gtk.Box(css_classes=["linked"])
+        bar.append(page_header("Historial", "Gráficas en vivo del procesador", "cpuc-history-symbolic"))
+        seg = Gtk.Box(css_classes=["linked"], valign=Gtk.Align.CENTER)
         first = None
         for text, secs in (("1 min", 60), ("5 min", 300), ("30 min", 1800)):
             b = Gtk.ToggleButton(label=text, group=first, active=secs == 300)
@@ -391,7 +700,8 @@ class HistoryPage(Gtk.Box):
             first = first or b
             seg.append(b)
         bar.append(seg)
-        self.rec = Gtk.ToggleButton(label="Grabar CSV")
+        self.rec = Gtk.ToggleButton(valign=Gtk.Align.CENTER)
+        self.rec.set_child(Adw.ButtonContent(icon_name="cpuc-record-symbolic", label="Grabar CSV"))
         self.rec.connect("toggled", lambda b: win.toggle_csv(b.get_active()))
         bar.append(self.rec)
         root.append(bar)
@@ -399,9 +709,11 @@ class HistoryPage(Gtk.Box):
         self.charts = {}
         for i, (k, title, color, unit, fixed) in enumerate(self.SERIES):
             card = panel(None, spacing=6)
-            head = Gtk.Box()
-            head.append(lbl(title, ["section-title"], hexpand=True))
-            val = lbl("—", ["mono"])
+            head = Gtk.Box(spacing=10)
+            icon_name, kind = self.LOOK[k]
+            head.append(badge(icon_name, kind, 14, ["small-badge"]))
+            head.append(lbl(title, ["section-title"], hexpand=True, valign=Gtk.Align.CENTER))
+            val = lbl("—", ["mono"], valign=Gtk.Align.CENTER)
             head.append(val)
             card.append(head)
             ch = LineChart(color, unit, fixed, height=120)
@@ -486,6 +798,14 @@ class LimitRow(Gtk.Box):
 
 class TuningPage(Gtk.Box):
     MODES = (("eco", "Eco"), ("stock", "Fábrica"), ("pbo", "PBO"), ("manual", "Manual"))
+    MODE_ICONS: ClassVar = {"eco": "cpuc-eco-symbolic", "stock": "cpuc-stock-symbolic", "pbo": "cpuc-pbo-symbolic",
+                            "manual": "cpuc-manual-symbolic"}
+    # icono de cada perfil recomendado (por id de presets)
+    PRESET_ICONS: ClassVar = {"silencioso": "cpuc-idle-symbolic", "eco": "cpuc-eco-symbolic",
+                              "eficiente": "cpuc-star-symbolic", "fabrica": "cpuc-stock-symbolic",
+                              "rendimiento": "cpuc-speed-symbolic", "maximo": "cpuc-pbo-symbolic",
+                              "co": "cpuc-curve-symbolic", "guia": "cpuc-assist-symbolic",
+                              "ahorro": "cpuc-boot-symbolic"}
     HINTS: ClassVar = {"eco": "Baja PPT/TDC/EDC parecido al modo Eco de AMD: menos calor y consumo.",
              "stock": "Deshace todo lo que cambió esta app y vuelve a los valores de la BIOS.",
              "pbo": "Ajusta límites de potencia y Curve Optimizer; el boost sigue siendo automático.",
@@ -501,36 +821,42 @@ class TuningPage(Gtk.Box):
 
         # Barra de modo y perfiles
         top = Gtk.Box(spacing=10, css_classes=["panel"])
-        top.append(lbl("Modo", ["section-title"]))
-        seg = Gtk.Box(css_classes=["linked"])
+        top.append(badge("cpuc-tune-symbolic", "accent", 18))
+        top.append(lbl("Modo", ["section-title"], valign=Gtk.Align.CENTER))
+        seg = Gtk.Box(css_classes=["linked"], valign=Gtk.Align.CENTER)
         self.mode_btns = {}
         first = None
         for key, text in self.MODES:
-            b = Gtk.ToggleButton(label=text, group=first)
+            b = Gtk.ToggleButton(group=first, css_classes=["mode-btn"])
+            b.set_child(Adw.ButtonContent(icon_name=self.MODE_ICONS[key], label=text))
             b.connect("toggled", self._mode_toggled, key)
             first = first or b
             self.mode_btns[key] = b
             seg.append(b)
         top.append(seg)
-        self.hint = lbl("", ["dim", "small"], wrap=True, hexpand=True)
+        self.hint = lbl("", ["dim", "small"], wrap=True, hexpand=True, valign=Gtk.Align.CENTER)
         top.append(self.hint)
+        top.append(icon("cpuc-profile-symbolic", 16, ["key-icon"]))
         self.prof_model = Gtk.StringList()
-        self.prof_dd = Gtk.DropDown(model=self.prof_model)
+        self.prof_dd = Gtk.DropDown(model=self.prof_model, valign=Gtk.Align.CENTER)
         self.prof_dd.update_property([Gtk.AccessibleProperty.LABEL], ["Perfil guardado"])
         self.prof_dd.connect("notify::selected", self._profile_selected)
         top.append(self.prof_dd)
-        save = Gtk.Button(label="Guardar…")
+        save = icon_button("Guardar…", "cpuc-save-symbolic", valign=Gtk.Align.CENTER)
         save.connect("clicked", self._save_as)
         top.append(save)
-        dele = Gtk.Button(icon_name="user-trash-symbolic", tooltip_text="Eliminar perfil")
+        dele = Gtk.Button(icon_name="cpuc-trash-symbolic", tooltip_text="Eliminar perfil", valign=Gtk.Align.CENTER)
         dele.update_property([Gtk.AccessibleProperty.LABEL], ["Eliminar perfil"])
         dele.connect("clicked", self._delete)
         top.append(dele)
         root.append(top)
 
         self.pre_panel = panel(None, spacing=10)
+        pre_head = Gtk.Box(spacing=8)
+        pre_head.append(icon("cpuc-star-symbolic", 16, ["section-icon"]))
         self.pre_title = lbl("", ["section-title"])
-        self.pre_panel.append(self.pre_title)
+        pre_head.append(self.pre_title)
+        self.pre_panel.append(pre_head)
         self.pre_sub = lbl("", ["dim", "small"], wrap=True)
         self.pre_panel.append(self.pre_sub)
         self.pre_box = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=True, min_children_per_line=2,
@@ -548,7 +874,7 @@ class TuningPage(Gtk.Box):
         cols.append(left)
 
         # Límites
-        self.lim_panel = panel("Límites PBO")
+        self.lim_panel = panel("Límites PBO", icon_name="cpuc-power-symbolic")
         self.lim_note = lbl("", ["unavailable"], wrap=True)
         self.lim_panel.append(self.lim_note)
         self.r_ppt = LimitRow("PPT — potencia del paquete", "W", 15, 300)
@@ -564,26 +890,30 @@ class TuningPage(Gtk.Box):
         left.append(self.lim_panel)
 
         # cpufreq
-        self.freq_panel = panel("Frecuencia (cpufreq / amd-pstate)")
+        self.freq_panel = panel("Frecuencia (cpufreq / amd-pstate)", icon_name="cpuc-speed-symbolic")
         b = Gtk.Box(spacing=10)
+        b.append(icon("cpuc-pbo-symbolic", 14, ["key-icon"]))
         b.append(lbl("Precision Boost", hexpand=True))
         self.boost = Gtk.Switch(valign=Gtk.Align.CENTER)
         self.boost.update_property([Gtk.AccessibleProperty.LABEL], ["Precision Boost"])
         b.append(self.boost)
         self.freq_panel.append(b)
         e = Gtk.Box(spacing=10)
+        e.append(icon("cpuc-eco-symbolic", 14, ["key-icon"]))
         e.append(lbl("Preferencia de energía (EPP)", hexpand=True))
         self.epp = Gtk.DropDown(model=Gtk.StringList())
         self.epp.update_property([Gtk.AccessibleProperty.LABEL], ["Preferencia de energía"])
         e.append(self.epp)
         self.freq_panel.append(e)
         g = Gtk.Box(spacing=10)
+        g.append(icon("cpuc-tune-symbolic", 14, ["key-icon"]))
         g.append(lbl("Gobernador", hexpand=True))
         self.gov = Gtk.DropDown(model=Gtk.StringList())
         self.gov.update_property([Gtk.AccessibleProperty.LABEL], ["Gobernador"])
         g.append(self.gov)
         self.freq_panel.append(g)
         mm = Gtk.Box(spacing=10)
+        mm.append(icon("cpuc-clock-symbolic", 14, ["key-icon"]))
         mm.append(lbl("Mín.", ["dim"]))
         self.fmin = Gtk.SpinButton.new_with_range(400, 6000, 25)
         self.fmin.update_property([Gtk.AccessibleProperty.LABEL], ["Frecuencia mínima"])
@@ -603,12 +933,17 @@ class TuningPage(Gtk.Box):
         cols.append(right)
         self.co_panel = panel(None)
         h = Gtk.Box(spacing=10)
-        h.append(lbl("Curve Optimizer", ["section-title"], hexpand=True))
+        co_title = section_title("Curve Optimizer", "cpuc-curve-symbolic")
+        co_title.set_hexpand(True)
+        h.append(co_title)
         seg = Gtk.Box(css_classes=["linked"])
         self.co_btns = {}
         first = None
-        for key, text in (("off", "Sin cambios"), ("all", "Todos"), ("per_core", "Por núcleo")):
-            bt = Gtk.ToggleButton(label=text, group=first)
+        for key, text, icon_name in (("off", "Sin cambios", "cpuc-stock-symbolic"),
+                                     ("all", "Todos", "cpuc-cores-symbolic"),
+                                     ("per_core", "Por núcleo", "cpuc-chip-symbolic")):
+            bt = Gtk.ToggleButton(group=first, css_classes=["mode-btn"])
+            bt.set_child(Adw.ButtonContent(icon_name=icon_name, label=text))
             bt.connect("toggled", self._co_toggled)
             first = first or bt
             self.co_btns[key] = bt
@@ -623,6 +958,7 @@ class TuningPage(Gtk.Box):
         self.co_stack = Gtk.Stack()
         self.co_stack.add_named(lbl("El Curve Optimizer queda como lo dejó la BIOS.", ["dim"]), "off")
         allb = Gtk.Box(spacing=10, css_classes=["co-row"])
+        allb.append(icon("cpuc-cores-symbolic", 14, ["key-icon"]))
         allb.append(lbl("Todos los núcleos", hexpand=False))
         self.co_all_adj = Gtk.Adjustment(lower=-30, upper=30, step_increment=1, page_increment=5)
         sc = Gtk.Scale(adjustment=self.co_all_adj, draw_value=False, hexpand=True, digits=0)
@@ -637,7 +973,7 @@ class TuningPage(Gtk.Box):
         self.co_panel.append(self.co_stack)
         right.append(self.co_panel)
 
-        self.oc_panel = panel("OC manual")
+        self.oc_panel = panel("OC manual", icon_name="cpuc-manual-symbolic")
         self.oc_panel.append(lbl("Fija la misma frecuencia y voltaje para todos los núcleos y desactiva el boost "
                                  "automático. Útil para pruebas; para uso diario suele rendir mejor PBO con "
                                  "Curve Optimizer.", ["dim", "small"], wrap=True))
@@ -649,15 +985,19 @@ class TuningPage(Gtk.Box):
             r.switch.set_active(True)
             r.switch.set_visible(False)
             self.oc_panel.append(r)
-        self.oc_panel.append(lbl("Tope de voltaje: 1.30 V en Zen 2/3 y 1.20 V en Zen 4/5. Con OC manual no hay "
-                                 "límites PPT/TDC/EDC: en placas B350/A320 vigila los VRM. Usa el Asistente para "
-                                 "encontrar la frecuencia estable de tu chip.", ["warnbox", "small"], wrap=True))
+        warnbox = Gtk.Box(spacing=10, css_classes=["warnbox"])
+        warnbox.append(icon("cpuc-warn-symbolic", 16, ["tone-orange"]))
+        warnbox.append(lbl("Tope de voltaje: 1.30 V en Zen 2/3 y 1.20 V en Zen 4/5. Con OC manual no hay "
+                           "límites PPT/TDC/EDC: en placas B350/A320 vigila los VRM. Usa el Asistente para "
+                           "encontrar la frecuencia estable de tu chip.", ["small"], wrap=True, hexpand=True))
+        self.oc_panel.append(warnbox)
         right.append(self.oc_panel)
 
         # Resultado y acciones
         act = panel(None, spacing=10)
         bootrow = Gtk.Box(spacing=10)
-        bootrow.append(lbl("Aplicar al iniciar el sistema", hexpand=True))
+        bootrow.append(badge("cpuc-boot-symbolic", "accent", 14, ["small-badge"]))
+        bootrow.append(lbl("Aplicar al iniciar el sistema", hexpand=True, valign=Gtk.Align.CENTER))
         self.boot = Gtk.Switch(valign=Gtk.Align.CENTER)
         self.boot.update_property([Gtk.AccessibleProperty.LABEL], ["Aplicar al iniciar el sistema"])
         bootrow.append(self.boot)
@@ -667,9 +1007,9 @@ class TuningPage(Gtk.Box):
         self.results = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         act.append(self.results)
         btns = Gtk.Box(spacing=8)
-        rst = Gtk.Button(label="Restablecer de fábrica", hexpand=True)
+        rst = icon_button("Restablecer de fábrica", "cpuc-reset-symbolic", ["big-button"], hexpand=True)
         rst.connect("clicked", lambda *_: self.win.run_helper(["reset"], None, "Valores de fábrica restaurados"))
-        self.apply_btn = Gtk.Button(label="Aplicar", hexpand=True, css_classes=["suggested-action"])
+        self.apply_btn = icon_button("Aplicar", "cpuc-ok-symbolic", ["big-button", "suggested-action"], hexpand=True)
         self.apply_btn.connect("clicked", lambda *_: self._apply())
         btns.append(rst)
         btns.append(self.apply_btn)
@@ -749,8 +1089,10 @@ class TuningPage(Gtk.Box):
         cols = 2 if len(si.cores) > 8 else 1
         for i, c in enumerate(si.cores):
             row = Gtk.Box(spacing=10, css_classes=["co-row"])
-            name = f"Núcleo {i}" + (" ★" if best and c.rank == best else "")
-            row.append(lbl(name, ["mono"], width_chars=9 if cols == 2 else 10))
+            is_best = bool(best and c.rank == best)
+            row.append(icon("cpuc-star-symbolic" if is_best else "cpuc-chip-symbolic", 13,
+                            ["tone-accent" if is_best else "key-icon"]))
+            row.append(lbl(f"Núcleo {i}", ["mono"], width_chars=9 if cols == 2 else 10))
             adj = Gtk.Adjustment(lower=rng[0], upper=rng[1], step_increment=1, page_increment=5,
                                  value=bios[i] if i < len(bios) else 0)
             sc = Gtk.Scale(adjustment=adj, draw_value=False, hexpand=True, digits=0)
@@ -836,14 +1178,19 @@ class TuningPage(Gtk.Box):
         for pr in items:
             card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
                            css_classes=["preset"] + (["rec"] if pr.id == "eficiente" else []))
-            top = Gtk.Box(spacing=8)
-            top.append(lbl(pr.name, ["preset-name"], hexpand=True, wrap=True))
-            top.append(lbl(f"riesgo {pr.risk}", ["pill", "ok" if pr.risk == "bajo" else "warn"]))
+            top = Gtk.Box(spacing=10)
+            top.append(badge(self.PRESET_ICONS.get(pr.id, "cpuc-profile-symbolic"),
+                             "accent" if pr.id == "eficiente" else "", 15, ["small-badge"]))
+            top.append(lbl(pr.name, ["preset-name"], hexpand=True, wrap=True, valign=Gtk.Align.CENTER))
+            low = pr.risk == "bajo"
+            top.append(icon_pill("cpuc-ok-symbolic" if low else "cpuc-warn-symbolic", f"riesgo {pr.risk}",
+                                 "ok" if low else "warn"))
             card.append(top)
             card.append(lbl(pr.summary, ["mono", "small"], wrap=True))
             card.append(lbl(pr.detail, ["dim", "small"], wrap=True, vexpand=True, yalign=0))
             missing = [n for n in pr.needs if not feats.get(n)]
-            btn = Gtk.Button(label="Cargar" if not missing else self.NEED_TEXT.get(missing[0], "No disponible"))
+            btn = icon_button("Cargar" if not missing else self.NEED_TEXT.get(missing[0], "No disponible"),
+                              "cpuc-play-symbolic" if not missing else "cpuc-info-symbolic")
             btn.set_sensitive(not missing)
             btn.connect("clicked", lambda _b, x=pr: self._load_preset(x))
             card.append(btn)
@@ -892,7 +1239,7 @@ class TuningPage(Gtk.Box):
             if p.co_mode == "per_core" and current and len(current) == len(p.co_cores):
                 p.co_cores = list(current)   # partir de lo que hay ahora, no de cero
             self.load(p, keep_mode=True)
-        self.apply_btn.set_label("Restablecer y aplicar" if key == "stock" else "Aplicar")
+        set_button_label(self.apply_btn, "Restablecer y aplicar" if key == "stock" else "Aplicar")
 
     def _co_toggled(self, btn):
         if btn.get_active():
@@ -1060,8 +1407,8 @@ class TuningPage(Gtk.Box):
             return
         self.results.append(lbl(f"Último resultado{f' — {name}' if name else ''}:", ["dim", "small"]))
         for r in results:
-            row = Gtk.Box(spacing=8)
-            row.append(lbl("✓" if r.get("ok") else "✗", ["result-ok" if r.get("ok") else "result-err", "mono"]))
+            row = Gtk.Box(spacing=8, css_classes=["log-row"])
+            row.append(result_icon(bool(r.get("ok"))))
             row.append(lbl(f"{r.get('item')}: {r.get('msg')}", ["small"], wrap=True, hexpand=True,
                            selectable=True))
             self.results.append(row)
@@ -1069,6 +1416,11 @@ class TuningPage(Gtk.Box):
 
 # --- Página: Diagnóstico ----------------------------------------------------
 class DiagPage(Gtk.Box):
+    GROUP_ICONS: ClassVar = {"Procesador": "cpuc-cores-symbolic", "SMU": "cpuc-chip-symbolic",
+                             "Sensores": "cpuc-temp-symbolic", "Frecuencia": "cpuc-speed-symbolic",
+                             "Placa y BIOS": "cpuc-bios-symbolic", "Servicio": "cpuc-service-symbolic",
+                             "Asistente OC": "cpuc-assist-symbolic", "Software": "cpuc-terminal-symbolic"}
+
     def __init__(self, win: MainWindow):
         super().__init__(orientation=Gtk.Orientation.VERTICAL)
         self.win = win
@@ -1078,37 +1430,35 @@ class DiagPage(Gtk.Box):
     def build(self):
         clear(self.root)
         rep = self.win.report
-        head = Gtk.Box(spacing=10, css_classes=["panel"])
+        head = Gtk.Box(spacing=14, css_classes=["hero"])
         worst = rep.worst
-        icon = Gtk.Image.new_from_icon_name(ICONS["ok" if worst == "ok" else worst])
-        icon.add_css_class(f"icon-{'ok' if worst == 'ok' else worst}")
-        icon.set_pixel_size(28)
-        head.append(icon)
+        level = "ok" if worst == "ok" else worst
+        head.append(badge(ICONS[level], level, 26, ["big"]))
         n_warn = sum(c.level in ("warn", "error") for c in rep.checks)
-        col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True)
+        col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, hexpand=True, valign=Gtk.Align.CENTER)
+        col.append(lbl("DIAGNÓSTICO", ["kicker"]))
         col.append(lbl("Todo listo" if not n_warn else f"{n_warn} aviso{'s' if n_warn > 1 else ''} por revisar",
-                       ["section-title"]))
+                       ["page-title"]))
         col.append(lbl("Revisa qué falta instalar y qué permite tu placa. Las funciones que no estén disponibles "
                        "aparecen desactivadas en Ajuste.", ["dim", "small"], wrap=True))
         head.append(col)
         if not self.win.service_running:
-            start = Gtk.Button(label="Activar servicio", css_classes=["suggested-action"], valign=Gtk.Align.CENTER)
+            start = icon_button("Activar servicio", "cpuc-service-symbolic", ["big-button", "suggested-action"],
+                                valign=Gtk.Align.CENTER)
             start.connect("clicked", lambda *_: self.win.run_helper(["start"], None, "Servicio activado"))
             head.append(start)
-        again = Gtk.Button(label="Volver a comprobar", valign=Gtk.Align.CENTER)
+        again = icon_button("Volver a comprobar", "cpuc-refresh-symbolic", ["big-button"], valign=Gtk.Align.CENTER)
         again.connect("clicked", lambda *_: self.win.refresh_all(redetect=True))
         head.append(again)
         self.root.append(head)
 
-        caps = panel("Qué funciona en tu equipo", spacing=6)
+        caps = panel("Qué funciona en tu equipo", spacing=6, icon_name="cpuc-diag-symbolic")
         grid = Gtk.Grid(column_spacing=24, row_spacing=6, column_homogeneous=True)
         for i, c in enumerate(rep.caps):
-            row = Gtk.Box(spacing=8)
+            row = Gtk.Box(spacing=10, css_classes=["check-row"])
             lv = "ok" if c.available and not c.partial else ("warn" if c.available else "error")
-            ic = Gtk.Image.new_from_icon_name(ICONS[lv])
-            ic.add_css_class(f"icon-{lv}")
-            row.append(ic)
-            row.append(lbl(c.name, hexpand=True))
+            row.append(badge(ICONS[lv], lv, 13, ["small-badge"]))
+            row.append(lbl(c.name, hexpand=True, valign=Gtk.Align.CENTER))
             row.append(lbl(c.reason, ["dim", "small"], xalign=1, wrap=True, max_width_chars=34))
             grid.attach(row, i % 2, i // 2, 1, 1)
         caps.append(grid)
@@ -1118,22 +1468,22 @@ class DiagPage(Gtk.Box):
         for c in rep.checks:
             groups.setdefault(c.group, []).append(c)
         for gname, checks in groups.items():
-            p = panel(gname, spacing=0)
+            p = panel(gname, spacing=0, icon_name=self.GROUP_ICONS.get(gname, "cpuc-info-symbolic"))
             for c in checks:
                 row = Gtk.Box(spacing=12, css_classes=["check-row"])
-                ic = Gtk.Image.new_from_icon_name(ICONS[c.level])
-                ic.add_css_class(f"icon-{c.level}")
+                ic = badge(ICONS[c.level], c.level, 13, ["small-badge"])
                 ic.set_valign(Gtk.Align.START)
-                ic.set_margin_top(2)
                 row.append(ic)
                 col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, hexpand=True)
                 col.append(lbl(c.title, wrap=True, selectable=True))
                 col.append(lbl(c.detail, ["dim", "small"], wrap=True, selectable=True))
                 if c.fix:
-                    fx = Gtk.Box(spacing=8)
+                    fx = Gtk.Box(spacing=8, css_classes=["fix-box"])
+                    fx.append(icon("cpuc-terminal-symbolic", 14))
                     code = lbl(c.fix, ["fix"], hexpand=True, selectable=True, wrap=True)
                     fx.append(code)
-                    cp = Gtk.Button(icon_name="edit-copy-symbolic", tooltip_text="Copiar", valign=Gtk.Align.START)
+                    cp = Gtk.Button(icon_name="cpuc-copy-symbolic", tooltip_text="Copiar", valign=Gtk.Align.CENTER,
+                                    css_classes=["flat"])
                     cp.update_property([Gtk.AccessibleProperty.LABEL], ["Copiar comando"])
                     cp.connect("clicked", lambda _b, t=c.fix: self.win.copy(t))
                     fx.append(cp)
@@ -1142,7 +1492,7 @@ class DiagPage(Gtk.Box):
                 p.append(row)
             self.root.append(p)
 
-        exp = panel("Funciones experimentales", spacing=8)
+        exp = panel("Funciones experimentales", spacing=8, icon_name="cpuc-flask-symbolic")
         r = Gtk.Box(spacing=10)
         r.append(lbl("Usar comandos del SMU sin validación pública para este procesador (Zen/Zen+, Raven, "
                      "Picasso, Rembrandt, OC en Zen 4/5).", ["small"], wrap=True, hexpand=True))
@@ -1177,7 +1527,9 @@ class AssistPage(Gtk.Box):
         root = page_box()
         self.append(scrolled(root))
 
-        intro = panel("Asistente de OC manual con tope de voltaje", spacing=8)
+        intro = panel(None, spacing=8)
+        intro.append(page_header("Asistente de OC manual", "Con tope de voltaje: busca la frecuencia más alta "
+                                 "estable de tu chip", "cpuc-assist-symbolic"))
         intro.append(lbl("Basado en la guía de michaelnager (r/ryzen): se fija un voltaje máximo seguro y se sube la "
                          "frecuencia de todos los núcleos de 25 en 25 MHz hasta encontrar la más alta estable. "
                          "El resultado suele dar más rendimiento multinúcleo y menos temperatura que el boost de "
@@ -1192,7 +1544,8 @@ class AssistPage(Gtk.Box):
 
         cols = Gtk.Box(spacing=16)
         root.append(cols)
-        bios = panel("1 · Antes, en la BIOS", spacing=6)
+        bios = panel(None, spacing=6)
+        bios.append(numbered_title(1, "Antes, en la BIOS"))
         bios.set_size_request(420, -1)
         self.bios_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         bios.append(self.bios_box)
@@ -1200,9 +1553,11 @@ class AssistPage(Gtk.Box):
                         ["dim", "small"], wrap=True))
         cols.append(bios)
 
-        cfg = panel("2 · Parámetros", spacing=10)
+        cfg = panel(None, spacing=10)
+        cfg.append(numbered_title(2, "Parámetros"))
         cfg.set_hexpand(True)
         r = Gtk.Box(spacing=10)
+        r.append(icon("cpuc-volt-symbolic", 14, ["key-icon"]))
         r.append(lbl("Voltaje máximo", hexpand=True))
         self.volt_dd = Gtk.DropDown(model=Gtk.StringList())
         self.volt_dd.update_property([Gtk.AccessibleProperty.LABEL], ["Voltaje máximo"])
@@ -1211,6 +1566,7 @@ class AssistPage(Gtk.Box):
         self.volt_note = lbl("", ["dim", "small"], wrap=True)
         cfg.append(self.volt_note)
         r = Gtk.Box(spacing=10)
+        r.append(icon("cpuc-speed-symbolic", 14, ["key-icon"]))
         r.append(lbl("Frecuencia inicial", hexpand=True))
         self.start = Gtk.SpinButton.new_with_range(2500, 6000, 25)
         self.start.update_property([Gtk.AccessibleProperty.LABEL], ["Frecuencia inicial"])
@@ -1218,12 +1574,14 @@ class AssistPage(Gtk.Box):
         r.append(lbl("MHz", ["dim"]))
         cfg.append(r)
         r = Gtk.Box(spacing=10)
+        r.append(icon("cpuc-clock-symbolic", 14, ["key-icon"]))
         r.append(lbl("Duración de cada prueba", hexpand=True))
         self.dur_dd = Gtk.DropDown(model=Gtk.StringList.new([d[0] for d in self.DURATIONS]))
         self.dur_dd.update_property([Gtk.AccessibleProperty.LABEL], ["Duración de cada prueba"])
         r.append(self.dur_dd)
         cfg.append(r)
         r = Gtk.Box(spacing=10)
+        r.append(icon("cpuc-temp-symbolic", 14, ["key-icon"]))
         r.append(lbl("Cortar si la temperatura llega a", hexpand=True))
         self.temp = Gtk.SpinButton.new_with_range(60, 95, 1)
         self.temp.update_property([Gtk.AccessibleProperty.LABEL], ["Temperatura máxima"])
@@ -1231,17 +1589,19 @@ class AssistPage(Gtk.Box):
         r.append(lbl("°C", ["dim"]))
         cfg.append(r)
         r = Gtk.Box(spacing=10)
+        r.append(icon("cpuc-diag-symbolic", 14, ["key-icon"]))
         r.append(lbl("Dejar 25 MHz de margen en el resultado", hexpand=True))
         self.margin = Gtk.Switch(active=True, valign=Gtk.Align.CENTER)
         self.margin.update_property([Gtk.AccessibleProperty.LABEL], ["Margen de seguridad"])
         r.append(self.margin)
         cfg.append(r)
         btns = Gtk.Box(spacing=8)
-        self.btn_start = Gtk.Button(label="Empezar", hexpand=True, css_classes=["suggested-action"])
+        self.btn_start = icon_button("Empezar", "cpuc-play-symbolic", ["big-button", "suggested-action"],
+                                     hexpand=True)
         self.btn_start.connect("clicked", lambda *_: self._start())
-        self.btn_stop = Gtk.Button(label="Detener", hexpand=True, sensitive=False)
+        self.btn_stop = icon_button("Detener", "cpuc-stop-symbolic", ["big-button"], hexpand=True, sensitive=False)
         self.btn_stop.connect("clicked", lambda *_: self._stop("detenido por ti"))
-        self.btn_reset = Gtk.Button(label="Borrar progreso")
+        self.btn_reset = icon_button("Borrar progreso", "cpuc-trash-symbolic", ["big-button"])
         self.btn_reset.connect("clicked", lambda *_: self._clear())
         btns.append(self.btn_start)
         btns.append(self.btn_stop)
@@ -1249,7 +1609,8 @@ class AssistPage(Gtk.Box):
         cfg.append(btns)
         cols.append(cfg)
 
-        prog = panel("3 · Progreso", spacing=8)
+        prog = panel(None, spacing=8)
+        prog.append(numbered_title(3, "Progreso"))
         self.now = lbl("Sin iniciar.", ["section-title"], wrap=True)
         prog.append(self.now)
         self.bar = Gtk.ProgressBar(css_classes=["bar"])
@@ -1260,13 +1621,14 @@ class AssistPage(Gtk.Box):
         prog.append(self.log)
         root.append(prog)
 
-        self.res = panel("Resultado", spacing=8)
+        self.res = panel("Resultado", spacing=8, icon_name="cpuc-ok-symbolic")
         self.res_text = lbl("", ["small"], wrap=True)
         self.res.append(self.res_text)
         rb = Gtk.Box(spacing=8)
-        self.btn_apply = Gtk.Button(label="Aplicar ahora (hasta reiniciar)", css_classes=["suggested-action"])
+        self.btn_apply = icon_button("Aplicar ahora (hasta reiniciar)", "cpuc-play-symbolic",
+                                     ["big-button", "suggested-action"])
         self.btn_apply.connect("clicked", lambda *_: self._apply_result(False))
-        self.btn_save = Gtk.Button(label="Guardar como perfil")
+        self.btn_save = icon_button("Guardar como perfil", "cpuc-save-symbolic", ["big-button"])
         self.btn_save.connect("clicked", lambda *_: self._save_result())
         rb.append(self.btn_apply)
         rb.append(self.btn_save)
@@ -1476,11 +1838,11 @@ class AssistPage(Gtk.Box):
         if not s:
             self.now.set_label("Sin iniciar.")
             self.res.set_visible(False)
-            self.btn_start.set_label("Empezar")
+            set_button_label(self.btn_start, "Empezar")
             return
         for st in s.steps:
-            row = Gtk.Box(spacing=8)
-            row.append(lbl("✓" if st["ok"] else "✗", ["result-ok" if st["ok"] else "result-err", "mono"]))
+            row = Gtk.Box(spacing=8, css_classes=["log-row"])
+            row.append(result_icon(bool(st["ok"])))
             row.append(lbl(f"{st['mhz']} MHz @ {s.volts:.2f} V", ["mono", "small"], width_chars=20))
             extra = f" · máx. {st['max_temp']:.0f} °C" if st.get("max_temp") else ""
             row.append(lbl(f"{st['detail']}{extra}", ["small", "dim"], wrap=True, hexpand=True))
@@ -1492,11 +1854,11 @@ class AssistPage(Gtk.Box):
             if rec:
                 self.res_text.set_markup(f"Frecuencia recomendada: <b>{rec} MHz a {s.volts:.2f} V</b> en todos los "
                                          f"núcleos" + (" (con 25 MHz de margen)." if rec != s.last_good else "."))
-            self.btn_start.set_label("Empezar de nuevo")
+            set_button_label(self.btn_start, "Empezar de nuevo")
         else:
             if self.proc is None and s.steps:
                 self.now.set_label(f"En pausa. Último estable: {s.last_good or '—'} MHz.")
-            self.btn_start.set_label("Continuar" if s.steps else "Empezar")
+            set_button_label(self.btn_start, "Continuar" if s.steps else "Empezar")
             self.res.set_visible(False)
 
     def _result_profile(self, name="OC manual (asistente)"):
@@ -1532,9 +1894,9 @@ class AssistPage(Gtk.Box):
 
 # --- Ventana -------------------------------------------------------------------
 class MainWindow(Adw.ApplicationWindow):
-    PAGES = (("home", "Inicio", "go-home-symbolic"), ("hist", "Historial", "document-open-recent-symbolic"),
-             ("tune", "Ajuste", "preferences-system-symbolic"), ("assist", "Asistente OC", "starred-symbolic"),
-             ("diag", "Diagnóstico", "dialog-information-symbolic"))
+    PAGES = (("home", "Inicio", "cpuc-home-symbolic"), ("hist", "Historial", "cpuc-history-symbolic"),
+             ("tune", "Ajuste", "cpuc-tune-symbolic"), ("assist", "Asistente OC", "cpuc-assist-symbolic"),
+             ("diag", "Diagnóstico", "cpuc-diag-symbolic"))
 
     def __init__(self, app):
         super().__init__(application=app, title="CPU Control", default_width=1280, default_height=860)
@@ -1554,17 +1916,27 @@ class MainWindow(Adw.ApplicationWindow):
         view = Adw.ToolbarView()
         hb = Adw.HeaderBar()
         tbox = Gtk.Box(spacing=10)
-        ic = Gtk.Image.new_from_icon_name(APP_ID)
-        ic.set_pixel_size(22)
-        tbox.append(ic)
-        tbox.append(lbl("CPU Control", ["section-title"]))
+        tbox.append(icon(APP_ID, 26))
+        brand = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.CENTER)
+        brand.append(lbl("CPU Control", ["brand"]))
+        brand.append(lbl(f"versión {__version__}", ["brand-sub"]))
+        tbox.append(brand)
         hb.set_title_widget(tbox)
-        self.cpu_lbl = lbl(self.si.model_name, ["dim"])
+        self.cpu_lbl = hb_chip("cpuc-chip-symbolic", self.si.model_name, "plain")
+        self.cpu_lbl.set_tooltip_text("Procesador detectado")
         hb.pack_start(self.cpu_lbl)
-        self.svc_pill = lbl("", ["pill"])
+        self.svc_pill = hb_chip("cpuc-service-symbolic", "", "warn")
+        self.svc_pill.set_tooltip_text("Servicio cpu-control (telemetría del SMU y cambios)")
         hb.pack_end(self.svc_pill)
-        self.prof_pill = lbl("", ["pill", "accent"])
+        self.prof_pill = hb_chip("cpuc-profile-symbolic", "", "accent")
+        self.prof_pill.set_tooltip_text("Perfil aplicado ahora")
         hb.pack_end(self.prof_pill)
+        self.temp_chip = hb_chip("cpuc-temp-symbolic", "—", "ok")
+        self.temp_chip.set_tooltip_text("Temperatura del procesador")
+        hb.pack_end(self.temp_chip)
+        self.rec_chip = hb_chip("cpuc-record-symbolic", "Grabando CSV", "fail")
+        self.rec_chip.set_visible(False)
+        hb.pack_end(self.rec_chip)
         view.add_top_bar(hb)
         self.banner = Adw.Banner(button_label="Ver diagnóstico")
         self._banner_target = "diag"
@@ -1572,31 +1944,38 @@ class MainWindow(Adw.ApplicationWindow):
         view.add_top_bar(self.banner)
 
         body = Gtk.Box()
-        self.side = Gtk.ListBox(css_classes=["sidebar", "navigation-sidebar"])
-        self.side.set_size_request(200, -1)
+        side_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, css_classes=["sidebar"])
+        side_col.set_size_request(210, -1)
+        side_col.append(lbl("SECCIONES", ["side-title"]))
+        self.side = Gtk.ListBox(css_classes=["navigation-sidebar"], vexpand=True)
         self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE, hexpand=True)
         self.home, self.hist, self.tune, self.diag = HomePage(self), HistoryPage(self), TuningPage(self), DiagPage(self)
         self.assist = AssistPage(self)
         self.rows = {}
         pages = (self.home, self.hist, self.tune, self.assist, self.diag)
-        for (key, text, icon), page in zip(self.PAGES, pages, strict=True):
+        for (key, text, icon_name), page in zip(self.PAGES, pages, strict=True):
             self.stack.add_named(page, key)
             row = Gtk.ListBoxRow()
             rb = Gtk.Box(spacing=10)
-            rb.append(Gtk.Image.new_from_icon_name(icon))
+            rb.append(icon(icon_name, 16))
             rb.append(lbl(text, hexpand=True))
-            badge = lbl("", ["pill", "warn"])
-            badge.set_visible(False)
-            rb.append(badge)
+            count = lbl("", ["pill", "warn"])
+            count.set_visible(False)
+            rb.append(count)
             row.set_child(rb)
-            row.key, row.badge = key, badge
+            row.key, row.badge = key, count
             self.rows[key] = row
             self.side.append(row)
         self.side.connect("row-selected", lambda lb, r: r and self.stack.set_visible_child_name(r.key))
-        body.append(self.side)
+        side_col.append(self.side)
+        side_col.append(self._side_card())
+        body.append(side_col)
         body.append(self.stack)
         view.set_content(body)
-        self.statusbar = lbl("", ["statusbar", "mono"])
+        self.statusbar = Gtk.Box(spacing=8, css_classes=["statusbar"])
+        self.statusbar.append(icon("cpuc-live-symbolic", 12))
+        self.status_text = lbl("", ["mono"])
+        self.statusbar.append(self.status_text)
         view.add_bottom_bar(self.statusbar)
         self.toasts.set_child(view)
         self.set_content(self.toasts)
@@ -1606,6 +1985,38 @@ class MainWindow(Adw.ApplicationWindow):
         self._tick()
         self._timer = GLib.timeout_add(SAMPLE_MS, self._tick)
         self.connect("close-request", self._close)
+
+    def _side_card(self) -> Gtk.Box:
+        """Resumen en vivo al pie de la barra lateral, visible en cualquier página."""
+        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, css_classes=["side-card"])
+        self.side_stats = {}
+        for key, name, icon_name, tone in (("temp", "Temp.", "cpuc-temp-symbolic", "tone-orange"),
+                                           ("freq", "Reloj", "cpuc-speed-symbolic", "tone-accent"),
+                                           ("power", "Potencia", "cpuc-power-symbolic", "tone-pink"),
+                                           ("usage", "Uso", "cpuc-usage-symbolic", "tone-blue")):
+            row = Gtk.Box(spacing=8)
+            row.append(icon(icon_name, 12, [tone]))
+            row.append(lbl(name, ["side-stat-key"], hexpand=True))
+            val = lbl("—", ["side-stat"], xalign=1)
+            row.append(val)
+            self.side_stats[key] = val
+            card.append(row)
+        return card
+
+    def _update_chrome(self, x: Sample) -> None:
+        """Barra de título y pie lateral: solo presentación de la última muestra."""
+        freq = f"{x.freq_avg / 1000:.2f} GHz" if x.freq_avg else "—"
+        for key, text in (("temp", fmt(x.temp, " °C")), ("freq", freq), ("power", fmt(x.power, " W", 1)),
+                          ("usage", fmt(x.usage_total, " %"))):
+            if self.side_stats[key].get_label() != text:
+                self.side_stats[key].set_label(text)
+        tmax = (x.thm[1] if x.thm and x.thm[1] else None) or self.status.get("stock", {}).get("tctl") or 95
+        set_hb_chip(self.temp_chip, text=fmt(x.temp, " °C"), kind=temp_level(x.temp, tmax) or "ok")
+        self.rec_chip.set_visible(self.csv is not None)
+        if self.csv is not None:
+            self.statusbar.add_css_class("recording")
+        else:
+            self.statusbar.remove_css_class("recording")
 
     def go(self, key):
         self.side.select_row(self.rows[key])
@@ -1684,12 +2095,13 @@ class MainWindow(Adw.ApplicationWindow):
         if self.csv:
             self._csv_row(x)
         act = (self.status.get("active") or {}).get("name") if self.service_running else None
-        self.prof_pill.set_label(f"Perfil: {act}" if act else "Perfil: BIOS")
-        self.svc_pill.set_label("servicio activo" if self.service_running else "servicio detenido")
-        self.svc_pill.set_css_classes(["pill", "ok" if self.service_running else "warn"])
+        set_hb_chip(self.prof_pill, text=f"Perfil: {act}" if act else "Perfil: BIOS")
+        set_hb_chip(self.svc_pill, text="servicio activo" if self.service_running else "servicio detenido",
+                    kind="ok" if self.service_running else "warn")
+        self._update_chrome(x)
         up = int(time.monotonic() - self.t0)
         sm = self.status.get("smu", {})
-        self.statusbar.set_label(
+        self.status_text.set_label(
             f"Wayland · kernel {self.si.kernel} · {self.si.cpufreq.driver or 'sin cpufreq'}"
             f" · SMU {sm.get('version') or '—'} · BIOS {self.si.bios_version}"
             f"{' · ● grabando CSV' if self.csv else ''}"
@@ -1808,9 +2220,13 @@ class App(Adw.Application):
         prov.load_from_string(CSS + (CSS_ACCENT_VARS if Gtk.get_minor_version() >= 16 else CSS_ACCENT_OLD))
         disp = Gdk.Display.get_default()
         Gtk.StyleContext.add_provider_for_display(disp, prov, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        # data/ tiene el logo y data/icons los iconos simbólicos propios (cpuc-*), en el
+        # repositorio y en /usr/lib/cpu-control una vez instalado
         here = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data")
-        if os.path.isdir(here):
-            Gtk.IconTheme.get_for_display(disp).add_search_path(here)
+        theme = Gtk.IconTheme.get_for_display(disp)
+        for d in (here, os.path.join(here, "icons")):
+            if os.path.isdir(d):
+                theme.add_search_path(d)
 
     def do_activate(self):
         win = self.props.active_window
@@ -1821,7 +2237,7 @@ class App(Adw.Application):
                                             default_height=400)
                 tv = Adw.ToolbarView()
                 tv.add_top_bar(Adw.HeaderBar())
-                tv.set_content(Adw.StatusPage(icon_name="dialog-error-symbolic", title="Procesador no compatible",
+                tv.set_content(Adw.StatusPage(icon_name="cpuc-fail-symbolic", title="Procesador no compatible",
                                               description=f"{si.model_name}\n\nCPU Control funciona con procesadores "
                                                           "AMD Ryzen (Zen o posterior)."))
                 win.set_content(tv)

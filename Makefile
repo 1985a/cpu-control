@@ -2,10 +2,11 @@ PREFIX  ?= /usr
 DESTDIR ?=
 LIBDIR  := $(DESTDIR)$(PREFIX)/lib/cpu-control
 
-.PHONY: install uninstall run test lint
+.PHONY: install uninstall run test lint icons
 
 install:
 	install -Dm644 -t $(LIBDIR)/cpucontrol cpucontrol/*.py
+	install -Dm644 -t $(LIBDIR)/data/icons data/icons/*.svg
 	install -Dm755 bin/cpu-control-helper $(LIBDIR)/cpu-control-helper
 	install -Dm755 bin/cpu-control-daemon $(LIBDIR)/cpu-control-daemon
 	install -Dm755 bin/cpu-control $(DESTDIR)$(PREFIX)/bin/cpu-control
@@ -36,3 +37,7 @@ test:
 # Análisis estático (configuración en pyproject.toml)
 lint:
 	uvx ruff check .
+
+# Regenerar los iconos simbólicos de data/icons (cpuc-*)
+icons:
+	python3 tools/make-icons.py

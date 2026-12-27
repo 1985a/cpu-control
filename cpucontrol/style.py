@@ -143,6 +143,19 @@ window.cpu { background-color: #0e1014; color: #e8ecf1; }
 .hb-chip.plain .hb-dot { background-color: transparent; color: #ff7a45; }
 .statusbar image { color: #ff7a45; }
 .statusbar.recording image { color: #f87171; }
+
+/* tamaños: normal, .compact (portátiles) y .narrow (media pantalla) */
+.page { padding: 20px 24px; }
+.compact .page { padding: 12px 16px; }
+.compact .panel { padding: 12px 14px; }
+.compact .tile { padding: 8px 12px; }
+.compact .hero { padding: 8px 14px; }
+.compact .cpu-title { font-size: 20px; }
+.compact .core-card { padding: 8px 10px; }
+.compact .preset { padding: 10px; }
+.compact .sidebar row { padding: 7px 12px; }
+.narrow .sidebar row { padding: 9px 8px; }
+.narrow .sidebar row .pill { padding: 1px 6px; font-size: 10px; }
 """
 CSS_ACCENT_OLD = "@define-color accent_bg_color #ff7a45; @define-color accent_color #ff8a5c; " \
                  "@define-color accent_fg_color #1a0d07;"

@@ -73,7 +73,7 @@ class DiagPage(Gtk.Box):
             row = Gtk.Box(spacing=10, css_classes=["check-row"])
             lv = "ok" if c.available and not c.partial else ("warn" if c.available else "error")
             row.append(badge(ICONS[lv], lv, 13, ["small-badge"]))
-            row.append(lbl(c.name, hexpand=True, valign=Gtk.Align.CENTER))
+            row.append(lbl(c.name, hexpand=True, valign=Gtk.Align.CENTER, wrap=True))
             row.append(lbl(c.reason, ["dim", "small"], xalign=1, wrap=True, max_width_chars=34))
             grid.attach(row, i % 2, i // 2, 1, 1)
         caps.append(grid)

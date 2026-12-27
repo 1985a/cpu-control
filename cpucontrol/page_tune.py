@@ -12,7 +12,7 @@ from gi.repository import Adw, Gtk
 
 from . import cpudb, presets, system
 from .common import (badge, clear, field_row, icon, icon_button, icon_pill, lbl, named, page_box, panel, result_icon,
-                     scrolled, section_title, set_button_label)
+                     scrolled, section_title, set_button_label, stack_when_narrow)
 from .paths import BOOT_FILE, SESSION_FILE, P
 from .profile import Profile, ValidationError, load_user_profiles, preset, save_user_profiles, validate
 
@@ -29,7 +29,7 @@ class LimitRow(Gtk.Box):
         self.switch = Gtk.Switch(valign=Gtk.Align.CENTER, tooltip_text="Personalizar este valor")
         named(self.switch, f"Personalizar {title}")
         top.append(self.switch)
-        top.append(lbl(title, hexpand=True))
+        top.append(lbl(title, hexpand=True, wrap=True))
         self.stock = lbl("", ["dim", "small", "mono"])
         top.append(self.stock)
         self.adj = Gtk.Adjustment(lower=lo, upper=hi, step_increment=step, page_increment=step * 10)
@@ -95,7 +95,7 @@ class TuningPage(Gtk.Box):
         self.append(scrolled(root))
         root.append(self._build_mode_bar())
         root.append(self._build_preset_panel())
-        cols = Gtk.Box(spacing=16)
+        cols = self.cols = Gtk.Box(spacing=16)
         root.append(cols)
         left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
         left.set_size_request(420, -1)
@@ -107,6 +107,10 @@ class TuningPage(Gtk.Box):
         right.append(self._build_oc())
         right.append(self._build_actions())
         cols.append(right)
+
+    def set_layout(self, layout: str) -> None:
+        stack_when_narrow(self.cols, layout)
+        stack_when_narrow(self.mode_bar, layout)
 
     @staticmethod
     def _segmented(options, on_toggled, **kw) -> tuple[Gtk.Box, dict[str, Gtk.ToggleButton]]:
@@ -124,7 +128,9 @@ class TuningPage(Gtk.Box):
         return seg, buttons
 
     def _build_mode_bar(self) -> Gtk.Box:
-        top = Gtk.Box(spacing=10, css_classes=["panel"])
+        bar = self.mode_bar = Gtk.Box(spacing=10, css_classes=["panel"])
+        top = Gtk.Box(spacing=10, hexpand=True)
+        bar.append(top)
         top.append(badge("cpuc-tune-symbolic", "accent", 18))
         top.append(lbl("Modo", ["section-title"], valign=Gtk.Align.CENTER))
         seg, self.mode_btns = self._segmented([(k, text, self.MODE_ICONS[k]) for k, text in self.MODES],
@@ -132,6 +138,8 @@ class TuningPage(Gtk.Box):
         top.append(seg)
         self.hint = lbl("", ["dim", "small"], wrap=True, hexpand=True, valign=Gtk.Align.CENTER)
         top.append(self.hint)
+        top = Gtk.Box(spacing=10)
+        bar.append(top)
         top.append(icon("cpuc-profile-symbolic", 16, ["key-icon"]))
         self.prof_model = Gtk.StringList()
         self.prof_dd = named(Gtk.DropDown(model=self.prof_model, valign=Gtk.Align.CENTER), "Perfil guardado")
@@ -144,7 +152,7 @@ class TuningPage(Gtk.Box):
                                 valign=Gtk.Align.CENTER), "Eliminar perfil")
         dele.connect("clicked", self._delete)
         top.append(dele)
-        return top
+        return bar
 
     def _build_preset_panel(self) -> Gtk.Box:
         box = panel(None, spacing=10)
@@ -352,14 +360,14 @@ class TuningPage(Gtk.Box):
         bios = st.get("stock", {}).get("co") or []
         current = st.get("co_current") or bios
         best = min((c.rank for c in si.cores if c.rank), default=None)
-        grid = Gtk.Grid(column_spacing=12, row_spacing=6, column_homogeneous=True)
         two_cols = len(si.cores) > 8
-        half = (len(si.cores) + 1) // 2
+        grid = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=True, column_spacing=12, row_spacing=6,
+                           max_children_per_line=2 if two_cols else 1)
         for i, c in enumerate(si.cores):
             adj = Gtk.Adjustment(lower=rng[0], upper=rng[1], step_increment=1, page_increment=5,
                                  value=current[i] if i < len(current) else 0)
             row = self._co_row(i, adj, bool(best and c.rank == best), bios[i] if i < len(bios) else None, two_cols)
-            grid.attach(row, i // half if two_cols else 0, i % half if two_cols else i, 1, 1)
+            grid.append(row)
             self.co_rows.append(adj)
         self.co_cores_box.append(grid)
 
@@ -442,12 +450,13 @@ class TuningPage(Gtk.Box):
         top = Gtk.Box(spacing=10)
         top.append(badge(self.PRESET_ICONS.get(pr.id, "cpuc-profile-symbolic"), "accent" if recommended else "", 15,
                          ["small-badge"]))
-        top.append(lbl(pr.name, ["preset-name"], hexpand=True, wrap=True, valign=Gtk.Align.CENTER))
+        top.append(lbl(pr.name, ["preset-name"], hexpand=True, wrap=True, max_width_chars=13, valign=Gtk.Align.CENTER))
         top.append(icon_pill("cpuc-ok-symbolic" if low else "cpuc-warn-symbolic", f"riesgo {pr.risk}",
                              "ok" if low else "warn"))
         card.append(top)
-        card.append(lbl(pr.summary, ["mono", "small"], wrap=True))
-        card.append(lbl(pr.detail, ["dim", "small"], wrap=True, vexpand=True, yalign=0))
+        # max_width_chars baja el ancho natural: así caben 3 o 4 tarjetas por fila
+        card.append(lbl(pr.summary, ["mono", "small"], wrap=True, max_width_chars=28))
+        card.append(lbl(pr.detail, ["dim", "small"], wrap=True, max_width_chars=30, vexpand=True, yalign=0))
         missing = next((n for n in pr.needs if not feats.get(n)), None)
         btn = icon_button(self.NEED_TEXT.get(missing, "No disponible") if missing else "Cargar",
                           "cpuc-info-symbolic" if missing else "cpuc-play-symbolic")

@@ -8,7 +8,8 @@ import cairo
 import gi
 
 gi.require_version("Gtk", "4.0")
-from gi.repository import GLib, Gtk, Pango
+gi.require_version("Adw", "1")
+from gi.repository import Adw, GLib, Gtk, Pango
 
 from . import APP_ID, system
 from .common import (badge, clear, fmt, icon, icon_pill, lbl, page_box, panel, scrolled, section_title, set_badge,
@@ -97,7 +98,7 @@ class CoreCard(Gtk.Box):
     def __init__(self, core: system.Core, best: bool):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=6,
                          css_classes=["core-card"] + (["best"] if best else []))
-        self.set_size_request(150, -1)
+        self.set_size_request(130, -1)
         top = Gtk.Box(spacing=6)
         top.append(icon("cpuc-chip-symbolic", 13, ["tone-accent" if best else "key-icon"]))
         top.append(lbl(f"Núcleo {core.index}", ["core-name"], hexpand=True))
@@ -144,6 +145,8 @@ class HomePage(Gtk.Box):
     def __init__(self, win: MainWindow):
         super().__init__(orientation=Gtk.Orientation.VERTICAL)
         self.win = win
+        self.layout = "wide"
+        self.core_grids: list[tuple[Gtk.FlowBox, int]] = []
         root = page_box()
         self.append(scrolled(root))
 
@@ -162,10 +165,9 @@ class HomePage(Gtk.Box):
     def _build_hero(self) -> Gtk.Box:
         hero = Gtk.Box(spacing=20, css_classes=["hero"])
         logo = Gtk.Overlay()
-        glow = Gtk.Box(css_classes=["hero-glow"])
-        glow.set_size_request(84, 84)
+        glow = self.glow = Gtk.Box(css_classes=["hero-glow"])
         logo.set_child(glow)
-        app_icon = icon(APP_ID, 64)
+        app_icon = self.app_icon = icon(APP_ID)
         app_icon.set_halign(Gtk.Align.CENTER)
         app_icon.set_valign(Gtk.Align.CENTER)
         logo.add_overlay(app_icon)
@@ -173,7 +175,7 @@ class HomePage(Gtk.Box):
         col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, hexpand=True, valign=Gtk.Align.CENTER)
         self.kicker = lbl("", ["kicker"])
         self.title = lbl("", ["cpu-title"], ellipsize=Pango.EllipsizeMode.END)
-        self.pills = Gtk.Box(spacing=6, margin_top=4)
+        self.pills = Adw.WrapBox(child_spacing=6, line_spacing=4, margin_top=4)
         col.append(self.kicker)
         col.append(self.title)
         col.append(self.pills)
@@ -250,22 +252,45 @@ class HomePage(Gtk.Box):
         for k, v in rows:
             r = Gtk.Box(css_classes=["spec-row"])
             r.append(lbl(k, ["dim"], hexpand=True))
-            val = lbl(v, ["mono"], xalign=1, selectable=True)
+            val = lbl(v, ["mono"], xalign=1, selectable=True, wrap=True, justify=Gtk.Justification.RIGHT)
             r.append(val)
             box.append(r)
             vals[k] = val
         return vals
 
+    def set_layout(self, layout: str) -> None:
+        self.layout = layout
+        side, image = (84, 64) if layout == "wide" else (60, 46)
+        self.glow.set_size_request(side, side)
+        self.app_icon.set_pixel_size(image)
+        for grid, n in self.core_grids:
+            self._set_columns(grid, n)
+
+    def _set_columns(self, grid: Gtk.FlowBox, n: int) -> None:
+        """Columnas fijas según el ancho, para que no quede un núcleo suelto en la última fila."""
+        if n > 6:
+            cols = 4
+        elif n > 4 and self.layout in ("small", "narrow"):
+            cols = 3
+        else:
+            cols = n
+        grid.set_min_children_per_line(1)
+        grid.set_max_children_per_line(cols)
+        grid.set_min_children_per_line(cols)
+
     def setup(self, si: system.SystemInfo):
         self._hero(si)
         clear(self.cores_box)
+        self.core_grids = []
         self.cards = [None] * len(si.cores)
         best = min((c.rank for c in si.cores if c.rank), default=None)
         for gi_, grp in enumerate(si.groups):
             if len(si.groups) > 1:
                 self.cores_box.append(lbl(f"{si.group_label} {gi_}".upper(), ["group-title"]))
-            fb = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=True, min_children_per_line=3,
-                             max_children_per_line=8, column_spacing=10, row_spacing=10)
+            fb = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=True, column_spacing=10,
+                             row_spacing=10)
+            self._set_columns(fb, len(grp))
+            self.core_grids.append((fb, len(grp)))
             for idx in grp:
                 c = si.cores[idx]
                 card = CoreCard(c, best is not None and c.rank == best)

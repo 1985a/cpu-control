@@ -13,7 +13,7 @@ from gi.repository import Adw, Gio, GLib, Gtk
 
 from . import cpudb, presets, stability, system
 from .common import (clear, field_row, fmt, icon_button, lbl, named, numbered_title, page_box, page_header, panel,
-                     result_icon, scrolled, set_button_label)
+                     result_icon, scrolled, set_button_label, stack_when_narrow)
 from .profile import Profile, save_user_profiles
 
 if TYPE_CHECKING:
@@ -39,13 +39,16 @@ class AssistPage(Gtk.Box):
         root = page_box()
         self.append(scrolled(root))
         root.append(self._build_intro())
-        cols = Gtk.Box(spacing=16)
+        cols = self.cols = Gtk.Box(spacing=16)
         cols.append(self._build_bios())
         cols.append(self._build_config())
         root.append(cols)
         root.append(self._build_progress())
         root.append(self._build_result())
         self._render()
+
+    def set_layout(self, layout: str) -> None:
+        stack_when_narrow(self.cols, layout)
 
     def _build_intro(self) -> Gtk.Box:
         intro = panel(None, spacing=8)

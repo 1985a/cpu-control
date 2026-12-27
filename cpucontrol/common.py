@@ -168,8 +168,12 @@ def scrolled(child) -> Gtk.ScrolledWindow:
 
 
 def page_box() -> Gtk.Box:
-    return Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16, margin_top=20, margin_bottom=20,
-                   margin_start=24, margin_end=24)
+    return Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16, css_classes=["page"])
+
+
+def stack_when_narrow(box: Gtk.Box, layout: str) -> None:
+    """Pone en una sola columna las que van lado a lado cuando la ventana es estrecha."""
+    box.set_orientation(Gtk.Orientation.VERTICAL if layout == "narrow" else Gtk.Orientation.HORIZONTAL)
 
 
 def named(widget: Gtk.Widget, name: str) -> Gtk.Widget:

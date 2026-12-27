@@ -38,7 +38,8 @@ class MainWindow(Adw.ApplicationWindow):
              ("diag", "Diagnóstico", "cpuc-diag-symbolic"))
 
     def __init__(self, app):
-        super().__init__(application=app, title="CPU Control", default_width=1280, default_height=860)
+        super().__init__(application=app, title="CPU Control", width_request=880, height_request=480)
+        self.set_default_size(*self._initial_size())
         self.add_css_class("cpu")
         self.si = system.detect()
         self.sampler = Sampler(self.si)
@@ -67,12 +68,50 @@ class MainWindow(Adw.ApplicationWindow):
         view.add_bottom_bar(self.statusbar)
         self.toasts.set_child(view)
         self.set_content(self.toasts)
+        self._add_breakpoints()
 
         self.refresh_all(redetect=False)
         self.side.select_row(self.rows["home"])
         self._tick()
         self._timer = GLib.timeout_add(SAMPLE_MS, self._tick)
         self.connect("close-request", self._close)
+
+    @staticmethod
+    def _initial_size() -> tuple[int, int]:
+        """1280 por 860, o lo que quepa en la pantalla más pequeña (no se sabe en cuál se abrirá)."""
+        w, h = 1280, 860
+        for monitor in Gdk.Display.get_default().get_monitors():
+            area = monitor.get_geometry()
+            w, h = min(w, area.width - 40), min(h, area.height - 80)
+        return max(w, 880), max(h, 480)
+
+    def _add_breakpoints(self) -> None:
+        self._layouts = {}
+        # si valen varios, manda el último añadido
+        for layout, condition in (("compact", "max-width: 1600px or max-height: 900px"),
+                                  ("small", "max-width: 1460px"),
+                                  ("narrow", "max-width: 1260px")):
+            bp = Adw.Breakpoint.new(Adw.BreakpointCondition.parse(condition))
+            self._layouts[bp] = layout
+            self.add_breakpoint(bp)
+        self.connect("notify::current-breakpoint", lambda *_: self._set_layout())
+        self._set_layout()
+
+    def _set_layout(self) -> None:
+        layout = self._layouts.get(self.get_current_breakpoint(), "wide")
+        narrow = layout == "narrow"
+        for name, on in (("compact", layout != "wide"), ("narrow", narrow)):
+            if on:
+                self.add_css_class(name)
+            else:
+                self.remove_css_class(name)
+        self.side_col.set_size_request(64 if narrow else 210, -1)
+        for w in (self.side_title, self.side_card, *(r.text for r in self.rows.values())):
+            w.set_visible(not narrow)
+        for row in self.rows.values():
+            row.icon.set_hexpand(narrow)  # sin texto, el icono va centrado
+        for page in (self.home, self.tune, self.assist):
+            page.set_layout(layout)
 
     def _build_headerbar(self) -> Adw.HeaderBar:
         hb = Adw.HeaderBar()
@@ -100,9 +139,10 @@ class MainWindow(Adw.ApplicationWindow):
 
     def _build_body(self) -> Gtk.Box:
         body = Gtk.Box()
-        side_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, css_classes=["sidebar"])
-        side_col.set_size_request(210, -1)
-        side_col.append(lbl("SECCIONES", ["side-title"]))
+        # hexpand explícito: si no, hereda el de sus etiquetas y se estira en pantallas anchas
+        side_col = self.side_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, css_classes=["sidebar"], hexpand=False)
+        self.side_title = lbl("SECCIONES", ["side-title"])
+        side_col.append(self.side_title)
         self.side = Gtk.ListBox(css_classes=["navigation-sidebar"], vexpand=True)
         self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE, hexpand=True)
         self.home, self.hist, self.tune, self.diag = HomePage(self), HistoryPage(self), TuningPage(self), DiagPage(self)
@@ -115,17 +155,20 @@ class MainWindow(Adw.ApplicationWindow):
             self.side.append(self.rows[key])
         self.side.connect("row-selected", lambda _list, r: r and self.stack.set_visible_child_name(r.key))
         side_col.append(self.side)
-        side_col.append(self._side_card())
+        self.side_card = self._build_side_card()
+        side_col.append(self.side_card)
         body.append(side_col)
         body.append(self.stack)
         return body
 
     @staticmethod
     def _side_row(key: str, text: str, icon_name: str) -> Gtk.ListBoxRow:
-        row = Gtk.ListBoxRow()
+        row = Gtk.ListBoxRow(tooltip_text=text)
         box = Gtk.Box(spacing=10)
-        box.append(icon(icon_name, 16))
-        box.append(lbl(text, hexpand=True))
+        row.icon = icon(icon_name, 16)
+        box.append(row.icon)
+        row.text = lbl(text, hexpand=True)
+        box.append(row.text)
         count = lbl("", ["pill", "warn"])
         count.set_visible(False)
         box.append(count)
@@ -133,7 +176,7 @@ class MainWindow(Adw.ApplicationWindow):
         row.key, row.badge = key, count
         return row
 
-    def _side_card(self) -> Gtk.Box:
+    def _build_side_card(self) -> Gtk.Box:
         """Resumen en vivo al pie de la barra lateral, visible en cualquier página."""
         card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, css_classes=["side-card"])
         self.side_stats = {}

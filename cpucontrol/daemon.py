@@ -16,13 +16,15 @@ import signal
 import sys
 import time
 
-from . import __version__, cpudb, cpufreq, presets, system
+from . import __version__, cpudb, cpufreq, pmtables, presets, system
 from .paths import (BOOT_FILE, RUN_DIR, SESSION_FILE, SETTINGS_FILE, STATUS_FILE, STOCK_FILE, TELEMETRY_FILE,
                     TOUCHED_FILE, glob, read, read_int)
 from .profile import Profile, validate
 from .smu import Smu, SmuError, build_core_map, decode_pm
 
 INTERVAL = 1.0
+SMU_LIMITS = (("ppt", "PPT"), ("tdc", "TDC"), ("edc", "EDC"))
+CPUFREQ_KEYS = ("boost", "epp", "governor", "min_mhz", "max_mhz")
 SIGNALS = (signal.SIGHUP, signal.SIGTERM, signal.SIGINT)
 
 
@@ -128,7 +130,6 @@ class Daemon:
         }
 
     def _pm_known(self) -> bool:
-        from . import pmtables
         return self.pm_version in pmtables.TABLES
 
     def limits(self) -> dict:
@@ -201,7 +202,7 @@ class Daemon:
         return decode_pm(ver, raw, self.cmap, self.apu)
 
     # --- aplicar ------------------------------------------------------------
-    def _limit(self, results, key, label, cmds, value, unit_scale=1000):
+    def _limit(self, results, label, cmds, value, unit_scale=1000):
         r = self.smu.send_pair(cmds, self.prof.style, round(value * unit_scale))
         results.append({"item": label, "ok": r.ok, "msg": "aplicado" if r.ok else f"el SMU respondió «{r.text}»"})
         return r.ok
@@ -229,101 +230,107 @@ class Daemon:
     def apply(self, prof: Profile) -> list[dict]:
         if prof.mode == "stock":
             return self.restore()
-        results: list[dict] = []
-        st, t = self.stock, self.touched
-        sc = st.get("cpufreq", {})
-
-        # cpufreq: lo que el perfil no indica vuelve a fábrica si lo habíamos cambiado
-        args = {}
-        for k in ("boost", "epp", "governor", "min_mhz", "max_mhz"):
-            v = getattr(prof, k)
-            if v is None and t.get(f"cf_{k}"):
-                v = sc.get(k)
-            if v is not None:
-                args[k] = v
-                t[f"cf_{k}"] = getattr(prof, k) is not None
-        results += cpufreq.apply(**args)
-
-        feats = self.features()
+        results = self._apply_cpufreq(prof)
         if self.smu_ok and self.prof:
-            p = self.prof
-            if prof.mode == "manual" and feats["oc"]:
-                # Zen/Zen+ y Raven/Picasso usan el mismo comando con argumento 1 = activar
-                r = self.smu.send_pair(p.oc_enable, p.style, 1 if p.key in ("zen1", "zenp", "apu0", "apu0p") else 0)
-                ok = r.ok
-                if ok:
-                    t["oc"] = True
-                    r2 = self.smu.send_pair(p.oc_freq_all, p.style, int(prof.oc_mhz) & 0xFFFFF)
-                    vid = cpudb.voltage_to_vid(float(prof.oc_volts), p.svi)
-                    r3 = self.smu.send_pair(p.oc_vid, p.style, vid)
-                    ok = r2.ok and r3.ok
-                    msg = (f"{prof.oc_mhz} MHz a {cpudb.vid_to_voltage(vid, p.svi):.3f} V" if ok
-                           else f"frecuencia: {r2.text}; voltaje: {r3.text}")
-                else:
-                    msg = f"el SMU rechazó el modo OC («{r.text}»): la placa o la BIOS lo bloquean"
-                results.append({"item": "OC manual", "ok": ok, "msg": msg})
-            elif t.get("oc"):
-                r = self.smu.send_pair(p.oc_disable, p.style, 0)
-                results.append({"item": "Salir del OC manual", "ok": r.ok,
-                                "msg": "boost automático restaurado" if r.ok else f"«{r.text}»; reinicia para salir"})
-                t["oc"] = not r.ok
-
+            feats = self.features()
+            results += self._apply_oc(prof, feats)
             if feats["limits"] and prof.mode != "manual":
-                for key, label, cmds in (("ppt", "PPT", p.ppt), ("tdc", "TDC", p.tdc), ("edc", "EDC", p.edc)):
-                    v = getattr(prof, key)
-                    if v is None and t.get(key):
-                        v = st.get(key)
-                    if v is None or not cmds:
-                        continue
-                    if self._limit(results, key, label, cmds, v):
-                        t[key] = getattr(prof, key) is not None
-                    if key == "ppt" and self.apu:
-                        for k2, cmds2, lab in (("ppt_slow", p.ppt_slow, "PPT lento"), ("stapm", p.ppt_stapm, "STAPM")):
-                            v2 = prof.ppt if prof.ppt is not None else st.get(k2)
-                            if v2 and cmds2:
-                                self._limit(results, k2, lab, cmds2, v2)
-                v = prof.tctl if prof.tctl is not None else (st.get("tctl") if t.get("tctl") else None)
-                if (v is not None and p.tctl
-                        and self._limit(results, "tctl", "Límite de temperatura", p.tctl, v, unit_scale=1)):
-                    t["tctl"] = prof.tctl is not None
-                v = prof.scalar if prof.scalar is not None else (1 if t.get("scalar") else None)
-                if (v is not None and p.scalar
-                        and self._limit(results, "scalar", "Escalar PBO", p.scalar, v, unit_scale=100)):
-                    t["scalar"] = prof.scalar is not None
-
+                results += self._apply_limits(prof)
             if feats["co"] and prof.mode != "manual":
-                if prof.co_mode == "all":
-                    ok, msg = self._co_all(prof.co_all)
-                    results.append({"item": f"Curve Optimizer (todos {prof.co_all:+d})", "ok": ok, "msg": msg})
-                    t["co"] = t.get("co") or ok
-                elif prof.co_mode == "per_core" and feats["co_per_core"]:
-                    fails = []
-                    for i, v in enumerate(prof.co_cores):
-                        ok, msg = self._co_core(i, v)
-                        if not ok:
-                            fails.append((i, msg))
-                    if not fails:
-                        msg = ", ".join(f"{v:+d}" for v in prof.co_cores)
-                    elif len(fails) == len(prof.co_cores):
-                        msg = (f"{fails[0][1]} en todos los núcleos: tu BIOS o placa no permite cambiar el "
-                               "Curve Optimizer desde el sistema")
-                    else:
-                        msg = "; ".join(f"núcleo {i}: {m}" for i, m in fails)
-                    results.append({"item": "Curve Optimizer por núcleo", "ok": not fails, "msg": msg})
-                    t["co"] = t.get("co") or len(fails) < len(prof.co_cores)
-                elif t.get("co"):
-                    undone = self._restore_co()
-                    results += undone
-                    t["co"] = not undone[0]["ok"]
-        elif prof.mode in ("manual", "eco", "pbo") and any(
-                getattr(prof, k) is not None for k in ("ppt", "tdc", "edc", "tctl", "oc_mhz")):
+                results += self._apply_co(prof, feats)
+        elif any(getattr(prof, k) is not None for k in ("ppt", "tdc", "edc", "tctl", "oc_mhz")):
             results.append({"item": "Ajustes del SMU", "ok": False,
                             "msg": "ryzen_smu no está disponible: solo se aplicó cpufreq"})
-        self.touched = t
-        _save(TOUCHED_FILE, t)
+        _save(TOUCHED_FILE, self.touched)
         if prof.co_mode != "off" or prof.mode == "manual":
             self.co_probe, self.co_current = self._probe_co()
         return results
+
+    def _apply_cpufreq(self, prof: Profile) -> list[dict]:
+        """Lo que el perfil no indica vuelve a fábrica si lo habíamos cambiado."""
+        stock, args = self.stock.get("cpufreq", {}), {}
+        for k in CPUFREQ_KEYS:
+            wanted = getattr(prof, k)
+            v = stock.get(k) if wanted is None and self.touched.get(f"cf_{k}") else wanted
+            if v is not None:
+                args[k] = v
+                self.touched[f"cf_{k}"] = wanted is not None
+        return cpufreq.apply(**args)
+
+    def _apply_oc(self, prof: Profile, feats: dict) -> list[dict]:
+        p, t = self.prof, self.touched
+        if prof.mode == "manual" and feats["oc"]:
+            # Zen/Zen+ y Raven/Picasso usan el mismo comando con argumento 1 = activar
+            r = self.smu.send_pair(p.oc_enable, p.style, 1 if p.key in ("zen1", "zenp", "apu0", "apu0p") else 0)
+            if not r.ok:
+                msg = f"el SMU rechazó el modo OC («{r.text}»): la placa o la BIOS lo bloquean"
+                return [{"item": "OC manual", "ok": False, "msg": msg}]
+            t["oc"] = True
+            freq = self.smu.send_pair(p.oc_freq_all, p.style, int(prof.oc_mhz) & 0xFFFFF)
+            vid = cpudb.voltage_to_vid(float(prof.oc_volts), p.svi)
+            volt = self.smu.send_pair(p.oc_vid, p.style, vid)
+            ok = freq.ok and volt.ok
+            msg = (f"{prof.oc_mhz} MHz a {cpudb.vid_to_voltage(vid, p.svi):.3f} V" if ok
+                   else f"frecuencia: {freq.text}; voltaje: {volt.text}")
+            return [{"item": "OC manual", "ok": ok, "msg": msg}]
+        if t.get("oc"):
+            r = self.smu.send_pair(p.oc_disable, p.style, 0)
+            t["oc"] = not r.ok
+            return [{"item": "Salir del OC manual", "ok": r.ok,
+                     "msg": "boost automático restaurado" if r.ok else f"«{r.text}»; reinicia para salir"}]
+        return []
+
+    def _apply_limits(self, prof: Profile) -> list[dict]:
+        p, st, t = self.prof, self.stock, self.touched
+        results: list[dict] = []
+        for key, label in SMU_LIMITS:
+            wanted, cmds = getattr(prof, key), getattr(p, key)
+            v = st.get(key) if wanted is None and t.get(key) else wanted
+            if v is None or not cmds:
+                continue
+            if self._limit(results, label, cmds, v):
+                t[key] = wanted is not None
+            if key == "ppt" and self.apu:
+                self._limit_apu(results, wanted)
+        for key, label, cmds, stock, scale in (("tctl", "Límite de temperatura", p.tctl, st.get("tctl"), 1),
+                                               ("scalar", "Escalar PBO", p.scalar, 1, 100)):
+            wanted = getattr(prof, key)
+            v = stock if wanted is None and t.get(key) else wanted
+            if v is not None and cmds and self._limit(results, label, cmds, v, unit_scale=scale):
+                t[key] = wanted is not None
+        return results
+
+    def _limit_apu(self, results: list[dict], ppt: float | None) -> None:
+        """Las APU tienen dos límites de potencia más: siguen al PPT o vuelven a fábrica (None)."""
+        for key, label, cmds in (("ppt_slow", "PPT lento", self.prof.ppt_slow),
+                                 ("stapm", "STAPM", self.prof.ppt_stapm)):
+            v = ppt if ppt is not None else self.stock.get(key)
+            if v and cmds:
+                self._limit(results, label, cmds, v)
+
+    def _apply_co(self, prof: Profile, feats: dict) -> list[dict]:
+        t = self.touched
+        if prof.co_mode == "all":
+            ok, msg = self._co_all(prof.co_all)
+            t["co"] = t.get("co") or ok
+            return [{"item": f"Curve Optimizer (todos {prof.co_all:+d})", "ok": ok, "msg": msg}]
+        if prof.co_mode == "per_core" and feats["co_per_core"]:
+            replies = [self._co_core(i, v) for i, v in enumerate(prof.co_cores)]
+            fails = [(i, msg) for i, (ok, msg) in enumerate(replies) if not ok]
+            if not fails:
+                msg = ", ".join(f"{v:+d}" for v in prof.co_cores)
+            elif len(fails) == len(prof.co_cores):
+                msg = (f"{fails[0][1]} en todos los núcleos: tu BIOS o placa no permite cambiar el "
+                       "Curve Optimizer desde el sistema")
+            else:
+                msg = "; ".join(f"núcleo {i}: {m}" for i, m in fails)
+            t["co"] = t.get("co") or len(fails) < len(prof.co_cores)
+            return [{"item": "Curve Optimizer por núcleo", "ok": not fails, "msg": msg}]
+        if t.get("co"):
+            results = self._restore_co()
+            t["co"] = not results[0]["ok"]
+            return results
+        return []
 
     def _restore_co(self) -> list[dict]:
         stock = self.stock.get("co")
@@ -337,49 +344,49 @@ class Daemon:
 
     def restore(self) -> list[dict]:
         results: list[dict] = []
-        t, st = self.touched, self.stock
         pending: dict[str, bool] = {}   # lo que no se pudo deshacer: se reintenta la próxima vez
-        sc = st.get("cpufreq", {})
-        args = {k: sc.get(k) for k in ("boost", "epp", "governor", "min_mhz", "max_mhz")
-                if t.get(f"cf_{k}") and sc.get(k) is not None}
-        if args:
-            undone = cpufreq.apply(**args)
-            results += undone
-            if not all(r["ok"] for r in undone):
-                pending |= {f"cf_{k}": True for k in args}
+        self._restore_cpufreq(results, pending)
         if self.smu_ok and self.prof:
-            p = self.prof
-            if t.get("oc"):
-                r = self.smu.send_pair(p.oc_disable, p.style, 0)
-                results.append({"item": "OC manual desactivado", "ok": r.ok, "msg": r.text})
-                pending["oc"] = not r.ok
-            for key, label, cmds in (("ppt", "PPT", p.ppt), ("tdc", "TDC", p.tdc), ("edc", "EDC", p.edc)):
-                if t.get(key):
-                    if st.get(key):
-                        pending[key] = not self._limit(results, key, label, cmds, st[key])
-                        if key == "ppt" and self.apu:
-                            for k2, cmds2, lab in (("ppt_slow", p.ppt_slow, "PPT lento"),
-                                                   ("stapm", p.ppt_stapm, "STAPM")):
-                                if st.get(k2) and cmds2:
-                                    self._limit(results, k2, lab, cmds2, st[k2])
-                    else:
-                        pending[key] = True
-                        results.append({"item": label, "ok": False,
-                                         "msg": "valor de fábrica desconocido: reinicia para restaurarlo"})
-            if t.get("tctl") and st.get("tctl") and p.tctl:
-                pending["tctl"] = not self._limit(results, "tctl", "Límite de temperatura", p.tctl, st["tctl"],
-                                                  unit_scale=1)
-            if t.get("scalar") and p.scalar:
-                pending["scalar"] = not self._limit(results, "scalar", "Escalar PBO", p.scalar, 1, unit_scale=100)
-            if t.get("co"):
-                undone = self._restore_co()
-                results += undone
-                pending["co"] = not undone[0]["ok"]
+            self._restore_smu(results, pending)
         if not results:
             results.append({"item": "Valores de fábrica", "ok": True, "msg": "no había cambios que deshacer"})
         self.touched = {k: True for k, failed in pending.items() if failed}
         _save(TOUCHED_FILE, self.touched)
         return results
+
+    def _restore_cpufreq(self, results: list[dict], pending: dict[str, bool]) -> None:
+        stock = self.stock.get("cpufreq", {})
+        args = {k: stock[k] for k in CPUFREQ_KEYS if self.touched.get(f"cf_{k}") and stock.get(k) is not None}
+        undone = cpufreq.apply(**args)
+        results += undone
+        if not all(r["ok"] for r in undone):
+            pending |= {f"cf_{k}": True for k in args}
+
+    def _restore_smu(self, results: list[dict], pending: dict[str, bool]) -> None:
+        p, t, st = self.prof, self.touched, self.stock
+        if t.get("oc"):
+            r = self.smu.send_pair(p.oc_disable, p.style, 0)
+            results.append({"item": "OC manual desactivado", "ok": r.ok, "msg": r.text})
+            pending["oc"] = not r.ok
+        for key, label in SMU_LIMITS:
+            if not t.get(key):
+                continue
+            if not st.get(key):
+                pending[key] = True
+                results.append({"item": label, "ok": False,
+                                "msg": "valor de fábrica desconocido: reinicia para restaurarlo"})
+                continue
+            pending[key] = not self._limit(results, label, getattr(p, key), st[key])
+            if key == "ppt" and self.apu:
+                self._limit_apu(results, None)
+        if t.get("tctl") and st.get("tctl") and p.tctl:
+            pending["tctl"] = not self._limit(results, "Límite de temperatura", p.tctl, st["tctl"], unit_scale=1)
+        if t.get("scalar") and p.scalar:
+            pending["scalar"] = not self._limit(results, "Escalar PBO", p.scalar, 1, unit_scale=100)
+        if t.get("co"):
+            undone = self._restore_co()
+            results += undone
+            pending["co"] = not undone[0]["ok"]
 
     def apply_configured(self, reason: str) -> None:
         self.settings = _load(SETTINGS_FILE, {})

@@ -128,91 +128,116 @@ def _co(base: int, cores: list, rng: int, per_core: bool) -> dict:
             "co_cores": [min(0, base + 5) if c.index in best else base for c in cores]}
 
 
+class _Builder:
+    """Calcula los perfiles de un procesador concreto a partir de sus límites de fábrica."""
+
+    def __init__(self, spec: Spec, stock: dict, feats: dict, cores: list, co_range: int, epps: list[str]):
+        self.spec, self.cores, self.co_range, self.epps = spec, cores, co_range, epps
+        amd = spec.stock or (None, None, None)
+        self.ppt, self.tdc, self.edc = (stock.get(k) or v for k, v in zip(("ppt", "tdc", "edc"), amd, strict=True))
+        self.known_limits = bool(self.ppt and self.tdc and self.edc)
+        self.cap = spec.cap
+        if not self.cap and self.known_limits:
+            self.cap = (round(self.ppt * 1.3), round(self.tdc * 1.3), round(self.edc * 1.3))
+        self.per_core = bool(feats.get("co_per_core"))
+        self.has_co = bool(feats.get("co")) and co_range > 0
+        self.zen4 = co_range >= 50
+
+    def limits(self, ppt: float, tdc: float, edc: float) -> dict:
+        values = (ppt, tdc, edc)
+        if self.cap:
+            values = [min(v, top) for v, top in zip(values, self.cap, strict=True)]
+        return dict(zip(("ppt", "tdc", "edc"), map(round, values), strict=True))
+
+    def epp(self, name: str) -> dict:
+        return {"epp": name} if name in self.epps else {}
+
+    def co(self, zen4: int, older: int) -> dict:
+        if not self.has_co:
+            return {}
+        return _co(zen4 if self.zen4 else older, self.cores, self.co_range, self.per_core)
+
+    def saving(self) -> list[Preset]:
+        spec = self.spec
+        quiet = self.limits(self.ppt * 0.55, self.tdc * 0.6, self.edc * 0.7)
+        tctl = min(80, (spec.tjmax or 90) - 10)
+        out = [Preset("silencioso", "Silencioso", f"PPT {quiet['ppt']} W · tope {tctl} °C"
+                      + (" · CO moderado" if self.has_co else ""), "bajo",
+                      {"mode": "pbo", **quiet, "tctl": tctl, **self.epp("balance_power"), **self.co(-20, -10)},
+                      ["limits"],
+                      "Mínimo consumo y ruido. Pierde rendimiento multinúcleo bajo carga pesada; en uso "
+                      "normal y juegos ligeros casi no se nota.")]
+        eco_tdp = ECO.get((spec.socket, spec.tdp)) if spec.known else None
+        eco_vals = ECO_LIMITS.get((spec.socket, eco_tdp)) or SOCKET_LIMITS.get((spec.socket, eco_tdp))
+        if eco_vals:
+            e = dict(zip(("ppt", "tdc", "edc"), eco_vals, strict=True))
+            out.append(Preset("eco", f"Eco {eco_tdp} W (AMD)", f"PPT {e['ppt']} · TDC {e['tdc']} · EDC {e['edc']}",
+                              "bajo", {"mode": "eco", **e, **self.epp("balance_power")}, ["limits"],
+                              f"El modo Eco oficial de AMD para un procesador de {spec.tdp} W: mismos límites que "
+                              f"un modelo de {eco_tdp} W."))
+        return out
+
+    def balanced(self) -> list[Preset]:
+        eff = self.limits(self.ppt * 0.8, self.tdc * 0.85, self.edc * 0.9)
+        return [
+            Preset("eficiente", "Eficiente (recomendado)", f"PPT {eff['ppt']} W"
+                   + (f" · CO {'−25' if self.zen4 else '−15'}" if self.has_co else ""), "bajo",
+                   {"mode": "pbo", **eff, **self.epp("balance_performance"), **self.co(-25, -15)}, ["limits"],
+                   "Menos consumo y temperatura con un rendimiento muy cercano al de fábrica: el "
+                   "Curve Optimizer recupera frecuencia al bajar el voltaje. Prueba la estabilidad."),
+            Preset("fabrica", "Fábrica", f"PPT {round(self.ppt)} · TDC {round(self.tdc)} · EDC {round(self.edc)}",
+                   "bajo", {"mode": "stock"}, [], "Lo que trae la BIOS, sin cambios."),
+        ]
+
+    def performance(self) -> list[Preset]:
+        if self.spec.x3d or not self.cap or self.cap[0] <= self.ppt:
+            return []
+        perf = self.limits(self.ppt * 1.15, self.tdc * 1.15, self.edc * 1.15)
+        out = [Preset("rendimiento", "Rendimiento", f"PPT {perf['ppt']} · TDC {perf['tdc']} · EDC {perf['edc']}",
+                      "medio", {"mode": "pbo", **perf, **self.epp("balance_performance"), **self.co(-15, -10)},
+                      ["limits"],
+                      "Un poco más de potencia que de fábrica para sostener el boost en cargas largas. "
+                      "Necesita buena refrigeración.")]
+        if self.cap[0] >= self.ppt * 1.3:
+            top = self.limits(*self.cap)
+            out.append(Preset("maximo", "Máximo PBO", f"PPT {top['ppt']} · TDC {top['tdc']} · EDC {top['edc']}",
+                              "medio", {"mode": "pbo", **top, **self.epp("performance"), **self.co(-10, -10)},
+                              ["limits"],
+                              "El tope seguro para este procesador en esta placa. Más calor y consumo por "
+                              "una ganancia pequeña; solo con disipador de torre o líquida."))
+        return out
+
+    def undervolt(self) -> list[Preset]:
+        if not self.known_limits and self.has_co:
+            return [Preset("co", "Solo undervolt", f"CO {'−25' if self.zen4 else '−15'}", "bajo",
+                           {"mode": "pbo", **self.co(-25, -15)}, ["co"],
+                           "Baja el voltaje sin cambiar los límites de potencia.")]
+        if self.spec.x3d and self.has_co:
+            return [Preset("co", "Undervolt X3D", "CO −20", "bajo", {"mode": "pbo", **self.co(-20, -20)}, ["co"],
+                           "Los X3D ganan mucho con un Curve Optimizer negativo: menos temperatura y más "
+                           "frecuencia sostenida.")]
+        return []
+
+    def manual(self, oc_cap: float | None) -> list[Preset]:
+        """Guía de michaelnager (r/ryzen): OC manual con tope de voltaje; la frecuencia la busca el asistente."""
+        if not oc_cap or self.spec.x3d:
+            return []
+        start = int(max(2500, (self.spec.boost_ghz or 4.0) * 1000 - 200) // 25 * 25)
+        return [Preset("guia", f"Manual {oc_cap:.2f} V (guía r/ryzen)", f"{start} MHz · {oc_cap:.2f} V máx.",
+                       "medio", {"mode": "manual", "oc_mhz": start, "oc_volts": oc_cap}, ["oc"],
+                       "Voltaje fijo con tope seguro y la frecuencia más alta estable en todos los núcleos. "
+                       "Carga un punto de partida; usa el Asistente OC para encontrar la de tu chip.")]
+
+
 def build(spec: Spec, stock: dict, feats: dict, cores: list, co_range: int, epps: list[str],
           oc_cap: float | None = None) -> list[Preset]:
     """Perfiles para ESTE procesador. `stock` = valores leídos por el servicio (tabla PM) si los hay."""
-    ppt = stock.get("ppt") or (spec.stock[0] if spec.stock else None)
-    tdc = stock.get("tdc") or (spec.stock[1] if spec.stock else None)
-    edc = stock.get("edc") or (spec.stock[2] if spec.stock else None)
-    cap = spec.cap or ((round(ppt * 1.3), round(tdc * 1.3), round(edc * 1.3)) if ppt and tdc and edc else None)
-    per_core = bool(feats.get("co_per_core"))
-    has_co = bool(feats.get("co")) and co_range > 0
-    zen4 = co_range >= 50
-    out: list[Preset] = []
-
-    def lim(p, t, e):
-        if cap:
-            p, t, e = min(p, cap[0]), min(t, cap[1]), min(e, cap[2])
-        return {"ppt": round(p), "tdc": round(t), "edc": round(e)}
-
-    def epp(name):
-        return {"epp": name} if name in epps else {}
-
-    if ppt and tdc and edc:
-        eco_tdp = ECO.get((spec.socket, spec.tdp)) if spec.known else None
-        eco_vals = ECO_LIMITS.get((spec.socket, eco_tdp)) or SOCKET_LIMITS.get((spec.socket, eco_tdp))
-        quiet = lim(ppt * 0.55, tdc * 0.6, edc * 0.7)
-        v = {"mode": "pbo", **quiet, "tctl": min(80, (spec.tjmax or 90) - 10), **epp("balance_power")}
-        if has_co:
-            v.update(_co(-20 if zen4 else -10, cores, co_range, per_core))
-        out.append(Preset("silencioso", "Silencioso", f"PPT {quiet['ppt']} W · tope {v['tctl']} °C"
-                          + (" · CO moderado" if has_co else ""), "bajo", v, ["limits"],
-                          "Mínimo consumo y ruido. Pierde rendimiento multinúcleo bajo carga pesada; en uso "
-                          "normal y juegos ligeros casi no se nota."))
-        if eco_vals:
-            e = dict(zip(("ppt", "tdc", "edc"), eco_vals, strict=False))
-            out.append(Preset("eco", f"Eco {eco_tdp} W (AMD)", f"PPT {e['ppt']} · TDC {e['tdc']} · EDC {e['edc']}",
-                              "bajo", {"mode": "eco", **e, **epp("balance_power")}, ["limits"],
-                              f"El modo Eco oficial de AMD para un procesador de {spec.tdp} W: mismos límites que "
-                              f"un modelo de {eco_tdp} W."))
-        eff = lim(ppt * 0.8, tdc * 0.85, edc * 0.9)
-        v = {"mode": "pbo", **eff, **epp("balance_performance")}
-        if has_co:
-            v.update(_co(-25 if zen4 else -15, cores, co_range, per_core))
-        out.append(Preset("eficiente", "Eficiente (recomendado)", f"PPT {eff['ppt']} W"
-                          + (f" · CO {'−25' if zen4 else '−15'}" if has_co else ""), "bajo", v, ["limits"],
-                          "Menos consumo y temperatura con un rendimiento muy cercano al de fábrica: el "
-                          "Curve Optimizer recupera frecuencia al bajar el voltaje. Prueba la estabilidad."))
-        out.append(Preset("fabrica", "Fábrica", f"PPT {round(ppt)} · TDC {round(tdc)} · EDC {round(edc)}", "bajo",
-                          {"mode": "stock"}, [], "Lo que trae la BIOS, sin cambios."))
-        if not spec.x3d and cap and cap[0] > ppt:
-            perf = lim(ppt * 1.15, tdc * 1.15, edc * 1.15)
-            v = {"mode": "pbo", **perf, **epp("balance_performance")}
-            if has_co:
-                v.update(_co(-15 if zen4 else -10, cores, co_range, per_core))
-            out.append(Preset("rendimiento", "Rendimiento", f"PPT {perf['ppt']} · TDC {perf['tdc']} · "
-                              f"EDC {perf['edc']}", "medio", v, ["limits"],
-                              "Un poco más de potencia que de fábrica para sostener el boost en cargas largas. "
-                              "Necesita buena refrigeración."))
-            if cap[0] >= ppt * 1.3:
-                top = lim(*cap)
-                v = {"mode": "pbo", **top, **epp("performance")}
-                if has_co:
-                    v.update(_co(-10, cores, co_range, per_core))
-                out.append(Preset("maximo", "Máximo PBO", f"PPT {top['ppt']} · TDC {top['tdc']} · EDC {top['edc']}",
-                                  "medio", v, ["limits"],
-                                  "El tope seguro para este procesador en esta placa. Más calor y consumo por "
-                                  "una ganancia pequeña; solo con disipador de torre o líquida."))
-    elif has_co:
-        # Sin límites conocidos: solo Curve Optimizer
-        out.append(Preset("co", "Solo undervolt", f"CO {'−25' if zen4 else '−15'}", "bajo",
-                          {"mode": "pbo", **_co(-25 if zen4 else -15, cores, co_range, per_core)}, ["co"],
-                          "Baja el voltaje sin cambiar los límites de potencia."))
-    if spec.x3d and has_co and not any(p.id == "co" for p in out):
-        out.append(Preset("co", "Undervolt X3D", "CO −20", "bajo",
-                          {"mode": "pbo", **_co(-20, cores, co_range, per_core)}, ["co"],
-                          "Los X3D ganan mucho con un Curve Optimizer negativo: menos temperatura y más "
-                          "frecuencia sostenida."))
-    # Guía de michaelnager (r/ryzen): OC manual con tope de voltaje; la frecuencia la busca el asistente
-    if oc_cap and not spec.x3d and spec.model != "5800X3D":
-        start = int(max(2500, (spec.boost_ghz or 4.0) * 1000 - 200) // 25 * 25)
-        out.append(Preset("guia", f"Manual {oc_cap:.2f} V (guía r/ryzen)", f"{start} MHz · {oc_cap:.2f} V máx.",
-                          "medio", {"mode": "manual", "oc_mhz": start, "oc_volts": oc_cap}, ["oc"],
-                          "Voltaje fijo con tope seguro y la frecuencia más alta estable en todos los núcleos. "
-                          "Carga un punto de partida; usa el Asistente OC para encontrar la de tu chip."))
+    b = _Builder(spec, stock, feats, cores, co_range, epps)
+    out = b.saving() + b.balanced() + b.performance() if b.known_limits else []
+    out += b.undervolt() + b.manual(oc_cap)
     # Sin ryzen_smu: perfil de solo cpufreq que siempre funciona
     out.append(Preset("ahorro", "Ahorro sin SMU", "Sin boost · EPP power", "bajo",
-                      {"mode": "eco", "boost": False, **epp("power")}, ["boost"],
+                      {"mode": "eco", "boost": False, **b.epp("power")}, ["boost"],
                       "Apaga el Precision Boost: baja mucho el consumo y la temperatura, a costa de rendimiento. "
                       "Funciona sin ryzen_smu."))
     return out

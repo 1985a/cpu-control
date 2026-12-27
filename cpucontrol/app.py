@@ -26,7 +26,7 @@ from .paths import BOOT_FILE, SESSION_FILE, STATUS_FILE, P
 from .profile import (Profile, ValidationError, load_user_profiles, preset, save_user_profiles,
                       validate)
 from .sensors import Sample, Sampler
-from .widgets import ACCENT, BLUE, ORANGE, PINK, VIOLET, LineChart, draw_text, rgb
+from .widgets import ACCENT, BLUE, ORANGE, PINK, VIOLET, LineChart, rgb
 
 HELPER = "/usr/lib/cpu-control/cpu-control-helper"
 SAMPLE_MS = 500
@@ -2289,5 +2289,3 @@ def main(argv=None) -> int:
         return 1
     return App().run(argv or sys.argv)
 
-
-_ = (__version__, draw_text)

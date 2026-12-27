@@ -79,6 +79,14 @@ def validate(p: Profile, lim: dict) -> Profile:
         raise ValidationError("Modo inválido")
     if p.mode == "stock":
         return Profile(name=p.name, mode="stock")   # lo demás no se usa ni se valida: no se guarda
+    _check_limits(p, lim, feats)
+    _check_co(p, lim, feats)
+    _check_oc(p, lim, feats)
+    _check_cpufreq(p, lim, feats)
+    return p
+
+
+def _check_limits(p: Profile, lim: dict, feats: dict) -> None:
     for key, label in (("ppt", "PPT"), ("tdc", "TDC"), ("edc", "EDC")):
         v = getattr(p, key)
         if v is not None:
@@ -93,33 +101,43 @@ def validate(p: Profile, lim: dict) -> Profile:
         if not feats.get("scalar"):
             raise ValidationError("Escalar PBO no disponible")
         _num(p.scalar, "Escalar PBO", 1, 10, integer=True)
+
+
+def _check_co(p: Profile, lim: dict, feats: dict) -> None:
     if p.co_mode not in CO_MODES:
         raise ValidationError("Modo de Curve Optimizer inválido")
-    if p.co_mode != "off":
-        if p.mode == "manual":
-            raise ValidationError("Curve Optimizer no se usa en modo manual")
-        if not feats.get("co"):
-            raise ValidationError("Curve Optimizer no disponible en este equipo")
-        lo, hi = lim["co"]
-        if p.co_mode == "all":
-            _num(p.co_all, "Curve Optimizer", lo, hi, integer=True)
-        else:
-            if not feats.get("co_per_core"):
-                raise ValidationError("Curve Optimizer por núcleo no disponible (mapa de núcleos sin verificar)")
-            if len(p.co_cores) != lim.get("cores", -1):
-                raise ValidationError("Curve Optimizer: número de núcleos incorrecto")
-            for i, v in enumerate(p.co_cores):
-                _num(v, f"Curve Optimizer núcleo {i}", lo, hi, integer=True)
+    if p.co_mode == "off":
+        return
     if p.mode == "manual":
-        if not feats.get("oc"):
-            raise ValidationError("OC manual no disponible en este equipo")
-        if p.oc_mhz is None or p.oc_volts is None:
-            raise ValidationError("OC manual: indica frecuencia y voltaje")
-        _num(p.oc_mhz, "Frecuencia manual", *lim["oc_mhz"], integer=True)
-        _num(p.oc_volts, "Voltaje manual", *lim["oc_volts"])
-    elif p.oc_mhz is not None or p.oc_volts is not None:
-        raise ValidationError("Frecuencia/voltaje manual solo en modo Manual")
-    # cpufreq
+        raise ValidationError("Curve Optimizer no se usa en modo manual")
+    if not feats.get("co"):
+        raise ValidationError("Curve Optimizer no disponible en este equipo")
+    lo, hi = lim["co"]
+    if p.co_mode == "all":
+        _num(p.co_all, "Curve Optimizer", lo, hi, integer=True)
+        return
+    if not feats.get("co_per_core"):
+        raise ValidationError("Curve Optimizer por núcleo no disponible (mapa de núcleos sin verificar)")
+    if len(p.co_cores) != lim.get("cores", -1):
+        raise ValidationError("Curve Optimizer: número de núcleos incorrecto")
+    for i, v in enumerate(p.co_cores):
+        _num(v, f"Curve Optimizer núcleo {i}", lo, hi, integer=True)
+
+
+def _check_oc(p: Profile, lim: dict, feats: dict) -> None:
+    if p.mode != "manual":
+        if p.oc_mhz is not None or p.oc_volts is not None:
+            raise ValidationError("Frecuencia/voltaje manual solo en modo Manual")
+        return
+    if not feats.get("oc"):
+        raise ValidationError("OC manual no disponible en este equipo")
+    if p.oc_mhz is None or p.oc_volts is None:
+        raise ValidationError("OC manual: indica frecuencia y voltaje")
+    _num(p.oc_mhz, "Frecuencia manual", *lim["oc_mhz"], integer=True)
+    _num(p.oc_volts, "Voltaje manual", *lim["oc_volts"])
+
+
+def _check_cpufreq(p: Profile, lim: dict, feats: dict) -> None:
     if p.boost is not None and not isinstance(p.boost, bool):
         raise ValidationError("Boost inválido")
     if p.boost is not None and not feats.get("boost"):
@@ -136,7 +154,6 @@ def validate(p: Profile, lim: dict) -> Profile:
             _num(v, label, fr[0], fr[1], integer=True)
     if p.min_mhz is not None and p.max_mhz is not None and p.min_mhz > p.max_mhz:
         raise ValidationError("La frecuencia mínima es mayor que la máxima")
-    return p
 
 
 # --- Preajustes ------------------------------------------------------------

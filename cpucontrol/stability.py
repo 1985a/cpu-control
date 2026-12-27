@@ -17,7 +17,6 @@ import contextlib
 import json
 import os
 import shutil
-import time
 from dataclasses import asdict, dataclass, field
 
 from . import paths
@@ -48,7 +47,6 @@ class Search:
     pending: int | None = None          # frecuencia en prueba (si el equipo se cuelga queda aquí)
     done: bool = False
     reason: str = ""
-    started: float = field(default_factory=time.time)
 
     # --- lógica ---
     @property

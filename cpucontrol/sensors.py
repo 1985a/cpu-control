@@ -19,7 +19,6 @@ class CoreSample:
     power_w: float | None = None
     temp_c: float | None = None
     volt: float | None = None
-    c0: float | None = None
 
 
 @dataclass
@@ -140,7 +139,7 @@ class Sampler:
                 v = read_int(f"/sys/devices/system/cpu/cpu{th}/cpufreq/scaling_cur_freq")
                 if v:
                     freqs[th] = v / 1000
-        per = {k: pm.get(k) or [] for k in ("core_freq_eff", "core_power", "core_temp", "core_volt", "core_c0")}
+        per = {k: pm.get(k) or [] for k in ("core_freq_eff", "core_power", "core_temp", "core_volt")}
         for c in self.si.cores:
             cs = CoreSample(usage=[usage.get(th, 0.0) for th in c.threads])
             i = c.index
@@ -150,8 +149,7 @@ class Sampler:
             else:
                 fs = [freqs[th] for th in c.threads if th in freqs]
                 cs.freq_mhz = max(fs) if fs else None
-            for attr, key in (("power_w", "core_power"), ("temp_c", "core_temp"), ("volt", "core_volt"),
-                              ("c0", "core_c0")):
+            for attr, key in (("power_w", "core_power"), ("temp_c", "core_temp"), ("volt", "core_volt")):
                 arr = per[key]
                 if i < len(arr) and arr[i] is not None:
                     setattr(cs, attr, arr[i])

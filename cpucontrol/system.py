@@ -13,7 +13,6 @@ from .paths import exists, glob, parse_cpulist, read, read_int
 class Core:
     index: int                 # núcleo lógico 0..n-1
     threads: list[int]         # CPUs (hilos)
-    core_id: int
     group: int                 # CCD/CCX (por L3 compartida)
     perf: int | None = None    # CPPC highest_perf / ranking
     rank: int | None = None    # 1 = mejor
@@ -33,7 +32,6 @@ class CpuFreq:
     hw_max_khz: int | None = None
     boost: bool | None = None
     boost_path: str | None = None
-    prefcore: bool | None = None
 
 
 @dataclass
@@ -57,13 +55,11 @@ class SystemInfo:
     cores: list[Core] = field(default_factory=list)
     groups: list[list[int]] = field(default_factory=list)   # índices de núcleo por CCD/CCX
     l1d_kb: int | None = None
-    l1i_kb: int | None = None
     l2_kb: int | None = None
     l3_mb: float | None = None
     cpufreq: CpuFreq = field(default_factory=CpuFreq)
     board_vendor: str = "—"
     board_name: str = "—"
-    bios_vendor: str = "—"
     bios_version: str = "—"
     bios_date: str = "—"
     kernel: str = "—"
@@ -83,10 +79,6 @@ class SystemInfo:
     @property
     def is_zen(self) -> bool:
         return self.is_amd and self.family >= 0x17
-
-    @property
-    def smt(self) -> bool:
-        return any(len(c.threads) > 1 for c in self.cores)
 
     @property
     def group_label(self) -> str:
@@ -134,7 +126,7 @@ def _topology(si: SystemInfo) -> None:
             continue
         l3 = read(f"{base}/cache/index3/shared_cpu_list", "0")
         g = l3_groups.setdefault(l3, len(l3_groups))
-        core = Core(index=len(seen), threads=list(key), core_id=read_int(f"{base}/topology/core_id", n), group=g)
+        core = Core(index=len(seen), threads=list(key), group=g)
         perf = (read_int(f"{base}/cpufreq/amd_pstate_prefcore_ranking")
                 or read_int(f"{base}/cpufreq/amd_pstate_highest_perf")
                 or read_int(f"{base}/acpi_cppc/highest_perf"))
@@ -159,8 +151,6 @@ def _topology(si: SystemInfo) -> None:
             continue
         if level == 1 and ctype == "Data":
             si.l1d_kb = size
-        elif level == 1 and ctype == "Instruction":
-            si.l1i_kb = size
         elif level == 2:
             si.l2_kb = size * len(si.cores)
         elif level == 3:
@@ -187,8 +177,6 @@ def _cpufreq(si: SystemInfo) -> None:
         if v is not None:
             f.boost, f.boost_path = v == "1", path
             break
-    pc = read("/sys/devices/system/cpu/amd_pstate/prefcore")
-    f.prefcore = None if pc is None else pc == "enabled"
     si.cpufreq = f
 
 
@@ -265,7 +253,7 @@ def detect() -> SystemInfo:
     _cpufreq(si)
     _modules(si)
     _hwmon(si)
-    for k in ("board_vendor", "board_name", "bios_vendor", "bios_version", "bios_date"):
+    for k in ("board_vendor", "board_name", "bios_version", "bios_date"):
         setattr(si, k, read(f"/sys/class/dmi/id/{k}", "—") or "—")
     lock = read("/sys/kernel/security/lockdown")
     if lock:

@@ -1,6 +1,8 @@
 """Diagnóstico: qué falta instalar, qué no soporta la placa/BIOS y qué funciones quedan activas."""
 from __future__ import annotations
 
+import shutil
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from .system import SystemInfo, chipset
@@ -46,16 +48,31 @@ BIOS_CPPC_PATH = ("En la BIOS: Settings › Advanced › AMD CBS › NBIO Common
                   "CPPC = Enabled y CPPC Preferred Cores = Enabled (la ruta exacta cambia según la marca).")
 
 
-def build(si: SystemInfo, status: dict, service_running: bool) -> Report:
-    r = Report()
-    add = r.checks.append
-    plat = si.platform
-    gen = plat.generation if plat else "?"
-    feats = (status.get("limits") or {}).get("features", {}) if service_running else {}
-    smu_st = status.get("smu", {}) if service_running else {}
-    zen4plus = gen.startswith(("Zen 4", "Zen 5"))
+@dataclass
+class _Context:
+    """Lo que miran las comprobaciones. Con el servicio detenido, `feats` y `smu` quedan vacíos."""
 
-    # --- Procesador ---
+    si: SystemInfo
+    status: dict
+    running: bool
+    gen: str
+    feats: dict
+    smu: dict
+
+
+def build(si: SystemInfo, status: dict, service_running: bool) -> Report:
+    ctx = _Context(si, status, service_running, si.platform.generation if si.platform else "?",
+                   (status.get("limits") or {}).get("features", {}) if service_running else {},
+                   status.get("smu", {}) if service_running else {})
+    r = Report()
+    for section in (_cpu, _board, _service, _sensors, _smu_module, _smu_tables, _assistant, _cpufreq):
+        section(ctx, r.checks.append)
+    _capabilities(ctx, r)
+    return r
+
+
+def _cpu(ctx: _Context, add: Callable[[Check], None]) -> None:
+    si, plat = ctx.si, ctx.si.platform
     if not si.is_amd:
         add(Check("Procesador no compatible", ERROR, f"{si.model_name} no es un procesador AMD. "
                   "CPU Control solo funciona con Ryzen / Threadripper.", group="Procesador"))
@@ -73,7 +90,9 @@ def build(si: SystemInfo, status: dict, service_running: bool) -> Report:
                       "En portátiles y Threadripper el monitor funciona, pero los ajustes del SMU no están "
                       "validados.", group="Procesador"))
 
-    # --- Placa y BIOS ---
+
+def _board(ctx: _Context, add: Callable[[Check], None]) -> None:
+    si, gen = ctx.si, ctx.gen
     cs = chipset(si.board_name)
     add(Check(f"{si.board_vendor} {si.board_name}", INFO,
               f"BIOS {si.bios_version} ({si.bios_date}) · chipset {cs or 'desconocido'}", group="Placa y BIOS"))
@@ -96,8 +115,10 @@ def build(si: SystemInfo, status: dict, service_running: bool) -> Report:
                       "Ryzen de 65 W, PBO moderado (≈ 100 W PPT) y un Curve Optimizer negativo dan mejor "
                       "resultado que subir el voltaje.", group="Placa y BIOS"))
 
-    # --- Servicio ---
-    if service_running:
+
+def _service(ctx: _Context, add: Callable[[Check], None]) -> None:
+    si = ctx.si
+    if ctx.running:
         add(Check("Servicio cpu-control activo", OK, "Publica telemetría y aplica los perfiles.", group="Servicio"))
     else:
         add(Check("Servicio cpu-control detenido", WARN,
@@ -112,12 +133,12 @@ def build(si: SystemInfo, status: dict, service_running: bool) -> Report:
                   "a tu config:", "exec /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1   "
                   "# paquete polkit-gnome", group="Servicio"))
 
-    # --- Sensores ---
-    mods = si.modules
-    zp = mods.get("zenpower")
+
+def _sensors(ctx: _Context, add: Callable[[Check], None]) -> None:
+    si, zp = ctx.si, ctx.si.modules.get("zenpower")
     if "zenpower" in si.hwmon:
         add(Check("zenpower3 activo", OK, "Temperatura, voltaje, corriente y potencia SVI2.", group="Sensores"))
-    elif zen4plus:
+    elif ctx.gen.startswith(("Zen 4", "Zen 5")):
         if "k10temp" in si.hwmon:
             add(Check("k10temp activo", OK, "Temperatura Tctl/Tccd. (zenpower3 no soporta Zen 4/5; el voltaje "
                       "viene de la tabla PM del SMU).", group="Sensores"))
@@ -137,23 +158,24 @@ def build(si: SystemInfo, status: dict, service_running: bool) -> Report:
     if "k10temp" not in si.hwmon and "zenpower" not in si.hwmon:
         add(Check("Sin sensor de temperatura", ERROR, "No hay k10temp ni zenpower. Carga el sensor del kernel:",
                   "sudo modprobe k10temp", group="Sensores"))
-    if service_running:
-        if feats.get("rapl"):
+    if ctx.running:
+        if ctx.feats.get("rapl"):
             add(Check("RAPL (potencia del paquete)", OK, "Medición de energía del procesador.", group="Sensores"))
         else:
             add(Check("RAPL no disponible", INFO, "El kernel no expone la energía del paquete; se usa la tabla "
                       "PM o zenpower para la potencia.", group="Sensores"))
 
-    # --- ryzen_smu ---
-    smu = mods.get("ryzen_smu")
+
+def _smu_module(ctx: _Context, add: Callable[[Check], None]) -> None:
+    si, smu = ctx.si, ctx.si.modules.get("ryzen_smu")
     if smu and smu.loaded:
-        if service_running and not smu_st.get("test_ok"):
+        if ctx.running and not ctx.smu.get("test_ok"):
             add(Check("ryzen_smu cargado pero el SMU no responde", ERROR,
                       "La prueba de comunicación con el SMU falló. Puede ser una versión del módulo que no "
                       "soporta tu procesador o un bloqueo del kernel.", "sudo dmesg | grep -i smu", group="SMU"))
-        elif service_running:
+        elif ctx.running:
             add(Check("ryzen_smu funcionando", OK,
-                      f"SMU {smu_st.get('version') or '?'} · módulo {smu_st.get('drv_version') or '?'}",
+                      f"SMU {ctx.smu.get('version') or '?'} · módulo {ctx.smu.get('drv_version') or '?'}",
                       group="SMU"))
         else:
             add(Check("ryzen_smu cargado", OK, "Activa el servicio para usarlo.", group="SMU"))
@@ -176,29 +198,33 @@ def build(si: SystemInfo, status: dict, service_running: bool) -> Report:
         add(Check(f"Kernel lockdown ({si.lockdown})", WARN,
                   "Con Secure Boot / lockdown el kernel puede negarse a cargar módulos sin firma como "
                   "ryzen_smu o zenpower, o bloquear su acceso al hardware.", group="SMU"))
-    if service_running and smu_st.get("test_ok"):
-        if smu_st.get("pm_known"):
-            add(Check("Tabla PM reconocida", OK, f"Versión {smu_st.get('pm_version', 0):#08x}: PPT/TDC/EDC en "
-                      "vivo, relojes de memoria y datos por núcleo.", group="SMU"))
-        elif smu_st.get("pm_version"):
-            add(Check("Tabla PM no reconocida", INFO, f"Versión {smu_st['pm_version']:#08x} sin mapa conocido: "
-                      "sin PPT/TDC/EDC en vivo ni valores de fábrica. Los ajustes siguen funcionando.",
-                      group="SMU"))
-        cm = status.get("coremap", {})
-        if not cm.get("verified"):
-            add(Check("Mapa de núcleos aproximado", WARN, f"{cm.get('note', '')}. El Curve Optimizer por núcleo "
-                      "queda desactivado (sí funciona el de todos los núcleos).", group="SMU"))
-        probe = status.get("co_probe")
-        if probe not in (None, "ok", "n/a") and feats.get("co"):
-            add(Check("No se pudo leer el Curve Optimizer actual", WARN,
-                      f"{probe}. Puede que tu BIOS no exponga Curve Optimizer; al aplicar verás si el SMU lo "
-                      "acepta.", group="SMU"))
-        if status.get("experimental"):
-            add(Check("Funciones experimentales activas", WARN,
-                      "Se usan comandos del SMU sin validación pública para tu procesador.", group="SMU"))
 
-    # --- Asistente ---
-    import shutil
+
+def _smu_tables(ctx: _Context, add: Callable[[Check], None]) -> None:
+    if not (ctx.running and ctx.smu.get("test_ok")):
+        return
+    if ctx.smu.get("pm_known"):
+        add(Check("Tabla PM reconocida", OK, f"Versión {ctx.smu.get('pm_version', 0):#08x}: PPT/TDC/EDC en "
+                  "vivo, relojes de memoria y datos por núcleo.", group="SMU"))
+    elif ctx.smu.get("pm_version"):
+        add(Check("Tabla PM no reconocida", INFO, f"Versión {ctx.smu['pm_version']:#08x} sin mapa conocido: "
+                  "sin PPT/TDC/EDC en vivo ni valores de fábrica. Los ajustes siguen funcionando.",
+                  group="SMU"))
+    cm = ctx.status.get("coremap", {})
+    if not cm.get("verified"):
+        add(Check("Mapa de núcleos aproximado", WARN, f"{cm.get('note', '')}. El Curve Optimizer por núcleo "
+                  "queda desactivado (sí funciona el de todos los núcleos).", group="SMU"))
+    probe = ctx.status.get("co_probe")
+    if probe not in (None, "ok", "n/a") and ctx.feats.get("co"):
+        add(Check("No se pudo leer el Curve Optimizer actual", WARN,
+                  f"{probe}. Puede que tu BIOS no exponga Curve Optimizer; al aplicar verás si el SMU lo "
+                  "acepta.", group="SMU"))
+    if ctx.status.get("experimental"):
+        add(Check("Funciones experimentales activas", WARN,
+                  "Se usan comandos del SMU sin validación pública para tu procesador.", group="SMU"))
+
+
+def _assistant(ctx: _Context, add: Callable[[Check], None]) -> None:
     if shutil.which("stress-ng"):
         add(Check("stress-ng instalado", OK, "Disponible para el Asistente OC.", group="Asistente OC"))
     else:
@@ -206,7 +232,9 @@ def build(si: SystemInfo, status: dict, service_running: bool) -> Report:
                   "El asistente lo usa para probar cada frecuencia verificando los cálculos:",
                   "sudo pacman -S stress-ng", group="Asistente OC"))
 
-    # --- cpufreq ---
+
+def _cpufreq(ctx: _Context, add: Callable[[Check], None]) -> None:
+    si, gen = ctx.si, ctx.gen
     f = si.cpufreq
     if f.driver == "amd-pstate-epp":
         add(Check("amd-pstate en modo activo (EPP)", OK, "Control de preferencia de energía disponible.",
@@ -231,7 +259,10 @@ def build(si: SystemInfo, status: dict, service_running: bool) -> Report:
         add(Check("Sin ranking de núcleos preferidos", INFO,
                   "No se puede marcar el mejor núcleo. " + BIOS_CPPC_PATH, group="Frecuencia"))
 
-    # --- Capacidades ---
+
+def _capabilities(ctx: _Context, r: Report) -> None:
+    si, feats, f = ctx.si, ctx.feats, ctx.si.cpufreq
+
     def cap(name, ok, reason, partial=False):
         r.caps.append(Capability(name, bool(ok), reason, partial))
 
@@ -246,35 +277,35 @@ def build(si: SystemInfo, status: dict, service_running: bool) -> Report:
     cap("Datos por núcleo (W, °C, V)", feats.get("pm"), "tabla PM" if feats.get("pm") else
         "necesita ryzen_smu y una tabla PM conocida")
     cap("Límites PBO (PPT/TDC/EDC)", feats.get("limits"),
-        "SMU" if feats.get("limits") else _why_smu(smu, service_running, smu_st, status, "límites"))
+        "SMU" if feats.get("limits") else _why_smu(ctx))
     cap("Curve Optimizer", feats.get("co"),
         ("por núcleo" if feats.get("co_per_core") else "solo todos los núcleos") if feats.get("co")
-        else _why_co(gen, smu, service_running, smu_st, status),
+        else _why_co(ctx),
         partial=feats.get("co") and not feats.get("co_per_core"))
     cap("OC manual (frecuencia y voltaje fijos)", feats.get("oc"),
-        "SMU" if feats.get("oc") else _why_smu(smu, service_running, smu_st, status, "oc"))
+        "SMU" if feats.get("oc") else _why_smu(ctx))
     cap("Boost on/off", bool(f.boost_path), "cpufreq" if f.boost_path else "el driver no lo permite")
     cap("Preferencia de energía (EPP)", bool(f.epps), "amd-pstate activo" if f.epps else "necesita amd-pstate activo")
     cap("Núcleos preferidos (estrella)", any(c.rank for c in si.cores),
         "CPPC" if any(c.rank for c in si.cores) else "activa CPPC Preferred Cores en la BIOS")
-    return r
 
 
-def _why_smu(smu, running, smu_st, status, what) -> str:
+def _why_smu(ctx: _Context) -> str:
+    smu = ctx.si.modules.get("ryzen_smu")
     if not smu or not smu.installed:
         return "falta ryzen_smu"
     if not smu.loaded:
         return "ryzen_smu no está cargado"
-    if not running:
+    if not ctx.running:
         return "el servicio está detenido"
-    if not smu_st.get("test_ok"):
+    if not ctx.smu.get("test_ok"):
         return "el SMU no responde"
-    if not smu_st.get("profile"):
+    if not ctx.smu.get("profile"):
         return "sin comandos conocidos para este procesador"
-    return "experimental: actívalo en Diagnóstico" if not status.get("experimental") else "no soportado"
+    return "experimental: actívalo en Diagnóstico" if not ctx.status.get("experimental") else "no soportado"
 
 
-def _why_co(gen, smu, running, smu_st, status) -> str:
-    if gen in ("Zen", "Zen+", "Zen 2"):
-        return f"{gen} no tiene Curve Optimizer"
-    return _why_smu(smu, running, smu_st, status, "co")
+def _why_co(ctx: _Context) -> str:
+    if ctx.gen in ("Zen", "Zen+", "Zen 2"):
+        return f"{ctx.gen} no tiene Curve Optimizer"
+    return _why_smu(ctx)

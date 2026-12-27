@@ -3,11 +3,11 @@ from __future__ import annotations
 
 import glob as _glob
 import os
+import re
 
 # Las pruebas simulan /sys y /run bajo otra carpeta. Un proceso root (helper, servicio)
 # nunca hace caso de esta variable: no debe poder redirigirse adónde lee o escribe.
 SYSROOT = "" if os.geteuid() == 0 else os.environ.get("CPU_CONTROL_SYSROOT", "")
-
 
 
 def P(path: str) -> str:
@@ -58,10 +58,6 @@ def exists(path: str) -> bool:
     return os.path.exists(P(path))
 
 
-def readable(path: str) -> bool:
-    return os.access(P(path), os.R_OK)
-
-
 def glob(pattern: str) -> list[str]:
     """Devuelve rutas SIN el prefijo SYSROOT, ordenadas de forma natural."""
     res = _glob.glob(P(pattern), recursive=True)
@@ -76,7 +72,6 @@ def write(path: str, value: str) -> None:
 
 
 def _natural(s: str):
-    import re
     return [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", s)]
 
 

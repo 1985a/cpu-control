@@ -12,9 +12,10 @@ ignore = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
-# GTK: gi.require_version() va antes de importar gi.repository. Los callbacks terminan
-# con `return finish(...)`; GTK ignora su valor de retorno.
-"cpucontrol/app.py" = ["E402", "RET502", "RET503"]
+# GTK: gi.require_version() va antes de importar gi.repository.
+"cpucontrol/app.py" = ["E402"]
+"cpucontrol/common.py" = ["E402"]
+"cpucontrol/page_*.py" = ["E402"]
 "cpucontrol/widgets.py" = ["E402"]
 "cpucontrol/pmtables.py" = ["E501"]   # tablas de la PM de AMD: una fila por línea
 # Pruebas: assert es la herramienta; los archivos simulados se escriben de una vez.

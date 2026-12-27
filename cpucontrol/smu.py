@@ -17,11 +17,13 @@ from . import cpudb, pmtables
 from .paths import SMU_DIR, P, exists, read, read_bytes
 
 OK = 0x01
+IO_ERROR = 0x100   # propio de la app: el módulo devolvió un error al leer o escribir
 STATUS_TEXT = {
     0x00: "esperando", 0x01: "OK", 0xFF: "falló", 0xFE: "comando desconocido",
     0xFD: "rechazado (requisito no cumplido)", 0xFC: "rechazado (ocupado)", 0xFB: "tiempo agotado",
     0xFA: "argumento inválido", 0xF9: "plataforma no soportada", 0xF8: "búfer insuficiente",
     0xF7: "error de mapeo de memoria", 0xF6: "error PCI",
+    IO_ERROR: "error de acceso a ryzen_smu",
 }
 MAILBOX_FILE = {"rsmu": "rsmu_cmd", "mp1": "mp1_smu_cmd"}
 
@@ -65,16 +67,23 @@ class Smu:
         words = [int(a) & 0xFFFFFFFF for a in args][:6]
         words += [0] * (6 - len(words))
         with self.lock:
-            with open(P(f"{SMU_DIR}/smu_args"), "wb") as f:
-                f.write(struct.pack("<6I", *words))
-            path = P(f"{SMU_DIR}/{MAILBOX_FILE[mailbox]}")
-            with open(path, "wb") as f:
-                f.write(struct.pack("<I", cmd))
-            with open(path, "rb") as f:
-                raw = f.read(4)
-            status = struct.unpack("<I", raw.ljust(4, b"\0"))[0] if raw else 0xFF
-            with open(P(f"{SMU_DIR}/smu_args"), "rb") as f:
-                out = struct.unpack("<6I", f.read(24).ljust(24, b"\0"))
+            try:
+                return self._exchange(P(f"{SMU_DIR}/{MAILBOX_FILE[mailbox]}"), cmd, words)
+            except OSError:
+                return Result(IO_ERROR, (0,) * 6)
+
+    @staticmethod
+    def _exchange(path: str, cmd: int, words: list[int]) -> Result:
+        args_path = P(f"{SMU_DIR}/smu_args")
+        with open(args_path, "wb") as f:
+            f.write(struct.pack("<6I", *words))
+        with open(path, "wb") as f:
+            f.write(struct.pack("<I", cmd))
+        with open(path, "rb") as f:
+            raw = f.read(4)
+        status = struct.unpack("<I", raw.ljust(4, b"\0"))[0] if raw else 0xFF
+        with open(args_path, "rb") as f:
+            out = struct.unpack("<6I", f.read(24).ljust(24, b"\0"))
         return Result(status, out)
 
     def send_pair(self, cmds: dict, style: str, *args: int) -> Result:

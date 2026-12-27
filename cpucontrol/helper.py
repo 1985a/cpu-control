@@ -94,11 +94,11 @@ def cmd_apply() -> None:
         boot = req.get("boot", False)
         if not isinstance(boot, bool):
             raise TypeError
-    except (ValueError, KeyError, TypeError, AttributeError):
+    except (ValueError, KeyError, TypeError, AttributeError, OverflowError, RecursionError):
         _die("JSON inválido")
     st = _ensure_running()
     try:
-        validate(prof, st.get("limits", {}))
+        prof = validate(prof, st.get("limits", {}))
     except ValidationError as e:
         _die(str(e))
     t0 = time.time()
@@ -146,6 +146,7 @@ def main(argv=None) -> None:
     argv = sys.argv[1:] if argv is None else argv
     if os.geteuid() != 0:
         _die("Debe ejecutarse como root (vía pkexec)")
+    os.umask(0o022)   # pkexec hereda la del usuario y la interfaz debe poder leer los archivos
     if not argv:
         _die("Falta el comando")
     cmd = argv[0]

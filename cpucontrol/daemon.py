@@ -19,10 +19,11 @@ import time
 from . import __version__, cpudb, cpufreq, presets, system
 from .paths import (BOOT_FILE, RUN_DIR, SESSION_FILE, SETTINGS_FILE, STATUS_FILE, STOCK_FILE, TELEMETRY_FILE,
                     TOUCHED_FILE, glob, read, read_int)
-from .profile import Profile, ValidationError, validate
+from .profile import Profile, validate
 from .smu import Smu, SmuError, build_core_map, decode_pm
 
 INTERVAL = 1.0
+SIGNALS = (signal.SIGHUP, signal.SIGTERM, signal.SIGINT)
 
 
 def log(msg: str) -> None:
@@ -311,8 +312,9 @@ class Daemon:
                     results.append({"item": "Curve Optimizer por núcleo", "ok": not fails, "msg": msg})
                     t["co"] = t.get("co") or len(fails) < len(prof.co_cores)
                 elif t.get("co"):
-                    results += self._restore_co()
-                    t["co"] = False
+                    undone = self._restore_co()
+                    results += undone
+                    t["co"] = not undone[0]["ok"]
         elif prof.mode in ("manual", "eco", "pbo") and any(
                 getattr(prof, k) is not None for k in ("ppt", "tdc", "edc", "tctl", "oc_mhz")):
             results.append({"item": "Ajustes del SMU", "ok": False,
@@ -336,38 +338,47 @@ class Daemon:
     def restore(self) -> list[dict]:
         results: list[dict] = []
         t, st = self.touched, self.stock
+        pending: dict[str, bool] = {}   # lo que no se pudo deshacer: se reintenta la próxima vez
         sc = st.get("cpufreq", {})
         args = {k: sc.get(k) for k in ("boost", "epp", "governor", "min_mhz", "max_mhz")
                 if t.get(f"cf_{k}") and sc.get(k) is not None}
         if args:
-            results += cpufreq.apply(**args)
+            undone = cpufreq.apply(**args)
+            results += undone
+            if not all(r["ok"] for r in undone):
+                pending |= {f"cf_{k}": True for k in args}
         if self.smu_ok and self.prof:
             p = self.prof
             if t.get("oc"):
                 r = self.smu.send_pair(p.oc_disable, p.style, 0)
                 results.append({"item": "OC manual desactivado", "ok": r.ok, "msg": r.text})
+                pending["oc"] = not r.ok
             for key, label, cmds in (("ppt", "PPT", p.ppt), ("tdc", "TDC", p.tdc), ("edc", "EDC", p.edc)):
                 if t.get(key):
                     if st.get(key):
-                        self._limit(results, key, label, cmds, st[key])
+                        pending[key] = not self._limit(results, key, label, cmds, st[key])
                         if key == "ppt" and self.apu:
                             for k2, cmds2, lab in (("ppt_slow", p.ppt_slow, "PPT lento"),
                                                    ("stapm", p.ppt_stapm, "STAPM")):
                                 if st.get(k2) and cmds2:
                                     self._limit(results, k2, lab, cmds2, st[k2])
                     else:
+                        pending[key] = True
                         results.append({"item": label, "ok": False,
                                          "msg": "valor de fábrica desconocido: reinicia para restaurarlo"})
             if t.get("tctl") and st.get("tctl") and p.tctl:
-                self._limit(results, "tctl", "Límite de temperatura", p.tctl, st["tctl"], unit_scale=1)
+                pending["tctl"] = not self._limit(results, "tctl", "Límite de temperatura", p.tctl, st["tctl"],
+                                                  unit_scale=1)
             if t.get("scalar") and p.scalar:
-                self._limit(results, "scalar", "Escalar PBO", p.scalar, 1, unit_scale=100)
+                pending["scalar"] = not self._limit(results, "scalar", "Escalar PBO", p.scalar, 1, unit_scale=100)
             if t.get("co"):
-                results += self._restore_co()
+                undone = self._restore_co()
+                results += undone
+                pending["co"] = not undone[0]["ok"]
         if not results:
             results.append({"item": "Valores de fábrica", "ok": True, "msg": "no había cambios que deshacer"})
-        self.touched = {}
-        _save(TOUCHED_FILE, {})
+        self.touched = {k: True for k, failed in pending.items() if failed}
+        _save(TOUCHED_FILE, self.touched)
         return results
 
     def apply_configured(self, reason: str) -> None:
@@ -386,7 +397,7 @@ class Daemon:
             return
         try:
             prof = validate(Profile.from_dict(data.get("profile", {})), self.limits())
-        except (ValidationError, TypeError, KeyError) as e:
+        except (ValueError, TypeError, KeyError, AttributeError, OverflowError) as e:
             log(f"[{reason}] perfil inválido: {e}")
             self.active = {"name": None, "source": src, "time": time.time(),
                            "results": [{"item": "Perfil", "ok": False, "msg": f"inválido: {e}"}]}
@@ -424,6 +435,7 @@ class Daemon:
         signal.signal(signal.SIGHUP, self._hup)
         signal.signal(signal.SIGTERM, self._term)
         signal.signal(signal.SIGINT, self._term)
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, SIGNALS)
         os.makedirs(RUN_DIR, mode=0o755, exist_ok=True)
         self.apply_configured("inicio")
         _save(STATUS_FILE, self.status())
@@ -449,6 +461,8 @@ def main() -> None:
     if os.geteuid() != 0:
         print("cpu-control-daemon debe ejecutarse como root (systemd).", file=sys.stderr)
         sys.exit(1)
+    # Una recarga mientras se detecta el hardware mataría el proceso: run() la atiende después
+    signal.pthread_sigmask(signal.SIG_BLOCK, SIGNALS)
     Daemon().run()
 
 

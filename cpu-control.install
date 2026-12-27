@@ -9,6 +9,8 @@ post_install() {
 }
 
 post_upgrade() {
+  # antes de reiniciar: si no, arrancaría con la unidad (y el aislamiento) de la versión anterior
+  systemctl daemon-reload >/dev/null 2>&1 || true
   systemctl try-restart cpu-control.service >/dev/null 2>&1 || true
 }
 

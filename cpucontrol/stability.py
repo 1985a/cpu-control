@@ -132,8 +132,11 @@ def stress_command(seconds: int) -> list[str] | None:
     tool = stress_tool()
     if not tool:
         return None
+    # Si la interfaz muere, nadie vigila la temperatura: el kernel detiene también la prueba
+    setpriv = shutil.which("setpriv")
+    guard = [setpriv, "--pdeathsig", "TERM", "--"] if setpriv else []
     # Todos los hilos, todos los métodos de CPU, verificando cada resultado
-    return [tool, "--cpu", "0", "--cpu-method", "all", "--verify", "--timeout", f"{seconds}s",
+    return [*guard, tool, "--cpu", "0", "--cpu-method", "all", "--verify", "--timeout", f"{seconds}s",
             "--metrics-brief"]
 
 

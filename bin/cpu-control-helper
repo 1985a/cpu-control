@@ -1,5 +1,5 @@
-#!/usr/bin/python3 -I
-# Corre como root vía pkexec: modo aislado (-I) y solo importa desde la ruta del sistema.
+#!/usr/bin/python3 -IB
+# Corre como root vía pkexec: modo aislado (-I), sin dejar .pyc (-B) y solo importa desde la ruta del sistema.
 import sys
 
 sys.path.insert(0, "/usr/lib/cpu-control")

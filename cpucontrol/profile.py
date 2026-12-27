@@ -7,6 +7,7 @@ from dataclasses import asdict, dataclass, field
 
 MODES = ("eco", "stock", "pbo", "manual")
 CO_MODES = ("off", "all", "per_core")
+INT_FIELDS = ("tctl", "scalar", "co_all", "oc_mhz", "min_mhz", "max_mhz")
 USER_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), "cpu-control")
 USER_PROFILES = os.path.join(USER_DIR, "profiles.json")
 
@@ -40,10 +41,16 @@ class Profile:
 
     @classmethod
     def from_dict(cls, d: dict) -> Profile:
+        if not isinstance(d, dict):
+            raise TypeError("el perfil no es un objeto")
         p = cls()
         for k in asdict(p):
             if k in d:
                 setattr(p, k, d[k])
+        for k in INT_FIELDS:   # JSON admite 95.0; el SMU y cpufreq solo aceptan enteros
+            v = getattr(p, k)
+            if isinstance(v, float) and v.is_integer():
+                setattr(p, k, int(v))
         p.co_cores = [int(x) for x in (p.co_cores or [])]
         return p
 
@@ -57,21 +64,21 @@ def _num(v, label, lo, hi, integer=False):
         return
     if isinstance(v, bool) or not isinstance(v, (int, float)):
         raise ValidationError(f"{label}: valor inválido")
+    if not (lo <= v <= hi):   # también descarta NaN e infinitos, que int() no admite
+        raise ValidationError(f"{label} fuera de rango ({lo:g} a {hi:g})")
     if integer and int(v) != v:
         raise ValidationError(f"{label}: debe ser un número entero")
-    if not (lo <= v <= hi):
-        raise ValidationError(f"{label} fuera de rango ({lo:g} a {hi:g})")
 
 
 def validate(p: Profile, lim: dict) -> Profile:
     """`lim` viene de status.json (lo calcula el servicio con root a partir del hardware real)."""
     feats = lim.get("features", {})
-    if not isinstance(p.name, str) or not (1 <= len(p.name) <= 40):
+    if not isinstance(p.name, str) or not (1 <= len(p.name) <= 40) or not p.name.isprintable():
         raise ValidationError("Nombre de perfil inválido")
     if p.mode not in MODES:
         raise ValidationError("Modo inválido")
     if p.mode == "stock":
-        return p
+        return Profile(name=p.name, mode="stock")   # lo demás no se usa ni se valida: no se guarda
     for key, label in (("ppt", "PPT"), ("tdc", "TDC"), ("edc", "EDC")):
         v = getattr(p, key)
         if v is not None:

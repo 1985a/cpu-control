@@ -25,6 +25,11 @@ RestrictRealtime=yes
 LockPersonality=yes
 SystemCallArchitectures=native
 RestrictAddressFamilies=AF_UNIX
+# Le basta ser dueño (uid 0) de los archivos que toca en /sys: no necesita ningún privilegio más
+CapabilityBoundingSet=
+RestrictSUIDSGID=yes
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
 
 [Install]
 WantedBy=multi-user.target

@@ -33,6 +33,7 @@ run:
 test:
 	python3 tests/test_logic.py
 	python3 tests/test_assist.py
+	python3 tests/test_robustness.py
 
 # Análisis estático (configuración en pyproject.toml)
 lint:

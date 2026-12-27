@@ -1295,7 +1295,7 @@ class TuningPage(Gtk.Box):
             p.scalar = int(s) if s is not None else None
             p.ppt, p.tdc, p.edc = [round(v) if v is not None else None for v in (p.ppt, p.tdc, p.edc)]
         if mode == "pbo":
-            p.co_mode = next(k for k, b in self.co_btns.items() if b.get_active())
+            p.co_mode = next((k for k, b in self.co_btns.items() if b.get_active()), "off")
             p.co_all = int(self.co_all_adj.get_value())
             p.co_cores = [int(a.get_value()) for a in self.co_rows]
         if mode == "manual":
@@ -1524,6 +1524,8 @@ class AssistPage(Gtk.Box):
         self.max_temp = None
         self.cur_mhz = None
         self.stopping = False
+        self.busy = False            # hay un paso en marcha (aplicando, probando o deshaciendo)
+        self.on_idle = None          # se llama una vez al quedar libre (cierre de la ventana)
         root = page_box()
         self.append(scrolled(root))
 
@@ -1682,9 +1684,11 @@ class AssistPage(Gtk.Box):
             problems.append(f"OC manual no disponible ({c.reason if c else 'ver Diagnóstico'})")
         if not stability.stress_command(1):
             problems.append("falta stress-ng: sudo pacman -S stress-ng")
+        if not ({"zenpower", "k10temp"} & si.hwmon.keys() or feats.get("pm")):
+            problems.append("no hay sensor de temperatura para cortar la prueba a tiempo")
         self.req.set_label("No se puede empezar: " + "; ".join(problems) + "." if problems else "")
         self.req.set_visible(bool(problems))
-        self.btn_start.set_sensitive(not problems and self.proc is None)
+        self.btn_start.set_sensitive(not problems and not self.busy)
         self._lim = lim
         self._render()
 
@@ -1719,6 +1723,7 @@ class AssistPage(Gtk.Box):
             return
         self.cur_mhz = mhz
         self.stopping = False
+        self.busy = True
         s.begin(mhz)
         self.btn_start.set_sensitive(False)
         self.btn_stop.set_sensitive(True)
@@ -1733,14 +1738,25 @@ class AssistPage(Gtk.Box):
                                                    if not r.get("ok"))
             self.search.pending = None
             self.search.finish(f"No se pudo aplicar el OC manual: {msg}")
-            self._idle_buttons()
-            self._render()
+            if result.get("results") or self.search.steps:
+                self._restore()   # pudo quedar a medias, o sigue puesto el paso anterior
+            else:
+                self._end()
             return
         if self.stopping:
-            return self._restore()
+            self._cancel_step()
+            return
         GLib.timeout_add(1500, self._run_stress)
 
+    def _cancel_step(self):
+        self.search.pending = None   # lo detuvo el usuario: no es un cuelgue
+        self.search.save()
+        self._restore()
+
     def _run_stress(self):
+        if self.stopping:
+            self._cancel_step()
+            return False
         s = self.search
         cmd = stability.stress_command(s.duration_s)
         launcher = Gio.SubprocessLauncher.new(Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_MERGE)
@@ -1750,7 +1766,7 @@ class AssistPage(Gtk.Box):
         except GLib.Error as e:
             self.search.pending = None
             self.search.finish(f"No se pudo ejecutar stress-ng: {e.message}")
-            self._idle_buttons()
+            self._restore()
             return False
         self.t_start = time.monotonic()
         self.max_temp = None
@@ -1787,9 +1803,8 @@ class AssistPage(Gtk.Box):
         reason = getattr(self, "_fail_reason", None)
         self._fail_reason = None
         if self.stopping:
-            self.search.pending = None
-            self.search.save()
-            return self._restore()
+            self._cancel_step()
+            return
         ok = reason is None and proc.get_if_exited() and proc.get_exit_status() == 0
         if not ok and reason is None:
             tail = [ln for ln in (out or "").splitlines() if "fail" in ln.lower() or "error" in ln.lower()]
@@ -1804,10 +1819,13 @@ class AssistPage(Gtk.Box):
     def _stop(self, why):
         self.stopping = True
         self.now.set_label(f"Deteniendo ({why})…")
-        if self.proc:
+        if self.proc:   # si aún se está aplicando, _applied o _run_stress ven «stopping» y deshacen
             self.proc.force_exit()
-        else:
-            self._restore()
+
+    def stop_and_then(self, callback) -> None:
+        """Detiene la prueba, vuelve a fábrica y llama a `callback` al terminar."""
+        self.on_idle = callback
+        self._stop("se cierra la ventana")
 
     def _restore(self):
         self.now.set_label("Volviendo a los valores de fábrica…")
@@ -1815,9 +1833,13 @@ class AssistPage(Gtk.Box):
                             quiet=True)
 
     def _end(self):
+        self.busy = False
         self._idle_buttons()
         self.live.set_label("")
         self._render()
+        if self.on_idle:
+            callback, self.on_idle = self.on_idle, None
+            callback()
 
     def _idle_buttons(self):
         self.btn_stop.set_sensitive(False)
@@ -1825,7 +1847,7 @@ class AssistPage(Gtk.Box):
         self.bar.set_fraction(0)
 
     def _clear(self):
-        if self.proc:
+        if self.busy:
             return
         stability.Search.clear()
         self.search = None
@@ -2126,16 +2148,23 @@ class MainWindow(Adw.ApplicationWindow):
             self.csv = (f, w)
             self.toast(f"Grabando en {path}")
         elif not on and self.csv:
-            self.csv[0].close()
-            self.toast(f"CSV guardado: {self.csv[0].name}")
-            self.csv = None
+            f, self.csv = self.csv[0], None
+            try:
+                f.close()
+                self.toast(f"CSV guardado: {f.name}")
+            except OSError as e:
+                self.toast(f"El CSV puede estar incompleto: {e.strerror}")
 
     def _csv_row(self, x: Sample):
         def v(p):
             return p[0] if p else ""
-        self.csv[1].writerow([dt.datetime.now().isoformat(timespec="milliseconds"), x.temp, x.power, x.freq_avg,
-                              x.usage_total, x.vcore, v(x.ppt), v(x.tdc), v(x.edc)] +
-                             [round(c.freq_mhz) if c.freq_mhz else "" for c in x.cores])
+        row = [dt.datetime.now().isoformat(timespec="milliseconds"), x.temp, x.power, x.freq_avg,
+               x.usage_total, x.vcore, v(x.ppt), v(x.tdc), v(x.edc)]
+        try:
+            self.csv[1].writerow(row + [round(c.freq_mhz) if c.freq_mhz else "" for c in x.cores])
+        except OSError:   # p. ej. disco lleno: se deja de grabar, pero el monitor sigue
+            self.toggle_csv(False)
+            self.hist.rec.set_active(False)
 
     # --- helper ---
     def run_helper(self, args, stdin_text, ok_msg, on_done=None, quiet=False):
@@ -2203,9 +2232,16 @@ class MainWindow(Adw.ApplicationWindow):
         self.toasts.add_toast(Adw.Toast(title=GLib.markup_escape_text(text), timeout=4))
 
     def _close(self, *_):
+        if self.assist.busy and self.assist.on_idle is None:
+            # Sin ventana nadie corta la prueba por temperatura: parar, deshacer y cerrar después.
+            # Si se insiste en cerrar mientras tanto, se cierra ya.
+            self.assist.stop_and_then(self.close)
+            self.toast("Deteniendo el asistente: la ventana se cerrará al terminar")
+            return True
+        if self.assist.proc:
+            self.assist.proc.force_exit()
         GLib.source_remove(self._timer)
-        if self.csv:
-            self.csv[0].close()
+        self.toggle_csv(False)
         return False
 
 
@@ -2237,8 +2273,9 @@ class App(Adw.Application):
                                             default_height=400)
                 tv = Adw.ToolbarView()
                 tv.add_top_bar(Adw.HeaderBar())
+                model = GLib.markup_escape_text(si.model_name)   # la descripción interpreta marcado
                 tv.set_content(Adw.StatusPage(icon_name="cpuc-fail-symbolic", title="Procesador no compatible",
-                                              description=f"{si.model_name}\n\nCPU Control funciona con procesadores "
+                                              description=f"{model}\n\nCPU Control funciona con procesadores "
                                                           "AMD Ryzen (Zen o posterior)."))
                 win.set_content(tv)
             else:

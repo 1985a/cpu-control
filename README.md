@@ -111,6 +111,44 @@ Nada se aplica al arranque durante las pruebas. Requiere `sudo pacman -S stress-
 Ten en cuenta que el OC manual desactiva el boost automático y los límites PPT/TDC/EDC.
 Gana en multinúcleo y temperatura, y puede perder un poco en un solo núcleo.
 
+## Requisitos
+
+**Equipo**
+- Procesador AMD Ryzen (Zen 1 a Zen 5). Está pensado para escritorio (AM4/AM5).
+- Linux con systemd y una sesión **Wayland** (Sway, KDE Plasma, GNOME…). No funciona en X11.
+
+**Imprescindible** (en Arch, `makepkg -si` lo instala solo)
+
+| Programa | Paquete en Arch | Para qué |
+|---|---|---|
+| Python 3.12 o posterior | `python` | todo el programa |
+| PyGObject y pycairo | `python-gobject`, `python-cairo` | interfaz y gráficas |
+| GTK 4 y libadwaita **1.7 o posterior** | `gtk4`, `libadwaita` | interfaz |
+| librsvg | `librsvg` | iconos |
+| polkit | `polkit` | pedir la contraseña al aplicar cambios |
+| Un agente de polkit | `polkit-gnome` | mostrar esa ventana. KDE y GNOME ya traen el suyo; en Sway hay que instalarlo |
+
+**Según lo que quieras usar**
+
+| Función | Necesita | Paquete |
+|---|---|---|
+| PBO, Curve Optimizer, OC manual y datos por núcleo | módulo `ryzen_smu` | `ryzen_smu-dkms-git` (AUR) |
+| Voltaje y corriente en Zen 1–3 | módulo `zenpower3` | `zenpower3-dkms` (AUR) |
+| Curvas de ventiladores | módulo del sensor de la placa ([cuál es](#módulo-de-los-ventiladores)) | incluido en el kernel en la mayoría de placas |
+| Encontrar ese módulo y dar nombre a los ventiladores | `sensors` | `lm_sensors` |
+| Pruebas del Asistente OC | `stress-ng` | `stress-ng` |
+| Tipografía de los números | JetBrains Mono | `ttf-jetbrains-mono` |
+
+Los módulos de AUR se compilan para tu kernel: instala también sus cabeceras (`linux-headers`,
+`linux-zen-headers`…, las que correspondan al kernel que usas).
+
+```bash
+sudo pacman -S --needed base-devel git lm_sensors stress-ng polkit-gnome ttf-jetbrains-mono
+yay -S ryzen_smu-dkms-git zenpower3-dkms
+```
+
+Lo que falte no impide abrir la app: **Diagnóstico** dice qué es y con qué comando se instala.
+
 ## Instalar (Arch)
 
 ```bash
@@ -137,7 +175,32 @@ echo 'blacklist k10temp' | sudo tee /etc/modprobe.d/k10temp-blacklist.conf
 sudo modprobe -r k10temp && sudo modprobe zenpower
 ```
 
-Sin `ryzen_smu` la app sigue funcionando como monitor y con los ajustes de cpufreq.
+Sin `ryzen_smu` la app sigue funcionando como monitor, con los ajustes de cpufreq y con los
+ventiladores.
+
+### Módulo de los ventiladores
+
+Depende del chip de la placa. `sudo sensors-detect` lo busca y ofrece cargarlo en cada arranque
+(acepta las respuestas por defecto). Los habituales son `nct6775` (chips Nuvoton) e `it87` (chips ITE).
+Para cargarlo a mano:
+
+```bash
+sudo modprobe nct6775
+echo nct6775 | sudo tee /etc/modules-load.d/nct6775.conf
+```
+
+Las placas con el chip NCT6687, como algunas MSI recientes, necesitan `nct6687d-dkms-git` (AUR); con
+ese módulo la app no se ha probado. Algunas placas no permiten controlar sus ventiladores desde Linux.
+
+### Otras distribuciones
+
+Solo se ha probado en Arch. En otra, instala los equivalentes de la tabla y después:
+
+```bash
+sudo make install
+sudo systemctl daemon-reload
+sudo systemctl enable --now cpu-control.service
+```
 
 ### Sway
 

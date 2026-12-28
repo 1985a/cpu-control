@@ -183,7 +183,8 @@ def _fans(_ctx: _Context, add: Callable[[Check], None]) -> None:
     else:
         add(Check("Sin control de ventiladores", INFO,
                   "Ningún módulo publica las salidas de tu placa. Suele ser nct6775 (MSI, ASUS, ASRock) o it87 "
-                  "(Gigabyte). Para averiguarlo:", "sudo sensors-detect", group="Ventiladores"))
+                  "(Gigabyte). Para averiguarlo:", "sudo pacman -S --needed lm_sensors\nsudo sensors-detect",
+                  group="Ventiladores"))
 
 
 def _smu_module(ctx: _Context, add: Callable[[Check], None]) -> None:

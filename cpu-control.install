@@ -5,6 +5,7 @@ post_install() {
   echo "        echo ryzen_smu | sudo tee /etc/modules-load.d/ryzen_smu.conf"
   echo "   3) En Sway necesitas un agente de polkit, por ejemplo:"
   echo "        exec /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1"
+  echo "   4) Para las curvas de ventiladores, si no aparecen: sudo pacman -S lm_sensors && sudo sensors-detect"
   echo "   La pestaña Diagnóstico te dice qué falta en tu equipo."
 }
 

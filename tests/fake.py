@@ -103,6 +103,7 @@ def build(root: str, key: str, smu: bool = False) -> dict:
     for f, lab in labels:
         w(root, f"{hw}/{f}_label", lab)
         w(root, f"{hw}/{f}_input", 0)
+    build_fans(root)
     os.makedirs(root + "/proc/1", exist_ok=True)
     w(root, "/proc/1234/comm", "polkit-gnome-au")
     w(root, "/sys/class/powercap/intel-rapl:0/name", "package-0")
@@ -117,6 +118,27 @@ def build(root: str, key: str, smu: bool = False) -> dict:
         w(root, "/etc/modules-load.d/ryzen_smu.conf", "ryzen_smu")
     stat_tick(root, p, 0)
     return p
+
+
+def build_fans(root: str) -> None:
+    """Chip nct6795 como el de una B350: seis salidas, tres con ventilador."""
+    board = "/sys/class/hwmon/hwmon3"
+    device = root + "/sys/devices/platform/nct6775.2592"
+    os.makedirs(device, exist_ok=True)
+    w(root, f"{board}/name", "nct6795")
+    if not os.path.exists(f"{root}{board}/device"):
+        os.symlink(device, f"{root}{board}/device")
+    for i, (label, temp) in enumerate((("SYSTIN", 45000), ("CPUTIN", 40000), ("AUXTIN1", -128000)), 1):
+        w(root, f"{board}/temp{i}_label", label)
+        w(root, f"{board}/temp{i}_input", temp)
+    for i, (rpm, raw) in enumerate(((0, 255), (1159, 196), (1323, 165), (0, 171), (1144, 192), (0, 147)), 1):
+        w(root, f"{board}/fan{i}_input", rpm)
+        w(root, f"{board}/pwm{i}", raw)
+        w(root, f"{board}/pwm{i}_enable", 5)
+        w(root, f"{board}/pwm{i}_temp_sel", 1 if i == 5 else 2)
+        for k, (t, v) in enumerate(((44, 107), (49, 175), (60, 234), (66, 255), (101, 255)), 1):
+            w(root, f"{board}/pwm{i}_auto_point{k}_temp", t * 1000)
+            w(root, f"{board}/pwm{i}_auto_point{k}_pwm", v)
 
 
 def stat_tick(root, p, t):
@@ -270,6 +292,7 @@ def live(root: str, key: str, smu_obj: FakeSmu | None = None, daemon=None, stop=
         if smu_obj:
             smu_obj.load = load
         if daemon:
+            daemon.fans.tick()
             from cpucontrol.daemon import _save
             from cpucontrol.paths import TELEMETRY_FILE
             _save(TELEMETRY_FILE, daemon.telemetry())

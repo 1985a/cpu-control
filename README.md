@@ -12,6 +12,8 @@ permite tu procesador, tu placa y tu BIOS.
 | **Ajuste**: modos y perfiles calculados para tu procesador | **Historial** de 1, 5 y 30 min |
 | ![Asistente OC](docs/capturas/asistente.png) | ![Diagnóstico](docs/capturas/diagnostico.png) |
 | **Asistente OC** con tope de voltaje | **Diagnóstico** de lo que permite tu equipo |
+| ![Ventiladores](docs/capturas/ventiladores.png) | |
+| **Ventiladores**: una curva para cada uno | |
 
 ## Qué hace
 
@@ -26,6 +28,8 @@ permite tu procesador, tu placa y tu BIOS.
   - OC manual (frecuencia y voltaje fijos).
   - Boost, EPP, gobernador y frecuencias mínima y máxima.
   - Perfiles guardados y opción de aplicarlos al iniciar.
+- **Ventiladores**: controla los que están conectados a la placa. Cada uno puede seguir con la
+  BIOS, con una curva o a velocidad fija.
 - **Diagnóstico**: lista lo que falta instalar (con el comando exacto), lo que tu placa o
   BIOS no permite y qué funciones quedan activas en tu equipo.
 
@@ -61,6 +65,34 @@ Para el Ryzen 5 5500 en una B350:
 | Rendimiento | 101 / 69 / 103 | −10 |
 
 «Máximo PBO» no aparece en ese equipo porque pasaría del tope de la placa.
+
+## Ventiladores
+
+La app usa las salidas PWM que publica el módulo del sensor de la placa (`nct6775`, `it87`…).
+Si no aparece ninguna, `sudo sensors-detect` dice qué módulo falta. Los ventiladores de la
+gráfica no se tocan: para NVIDIA está [GPU Control](https://github.com/1985a/gpu-control).
+
+- La curva inicial es la que tiene la BIOS, y se elige qué sensor sigue cada ventilador.
+- Curvas listas: la de la BIOS, Silenciosa, Equilibrada, Rendimiento y la de ejemplo de
+  [Noctua](https://www.noctua.at/en/support/faqs/how-do-i-optimise-my-fan-settings) (un 10 % más
+  rápida en el ventilador del procesador). «Reiniciar curvas con las de la BIOS» las devuelve todas.
+- Los picos cortos de temperatura se promedian, y al bajar se respeta la histéresis.
+- **Detectar a qué pertenecen** funciona en cualquier placa con control PWM. Baja cada salida para ver
+  qué ventilador responde y, con el procesador en carga, mide cuál lo enfría. Dura unos 7 minutos.
+- Si hay nombres de `sensors` (`/etc/sensors.d`) o del driver, se usan. Sin nombres ni detección, la
+  app lo deduce del chip y lo marca como «probable».
+- Los que dejas en «BIOS» no se tocan.
+- Las curvas las mantiene el servicio, no la ventana: siguen activas con la app cerrada.
+
+Protecciones:
+- La velocidad mínima es del 20 %.
+- A 3 °C del límite del procesador, todos los ventiladores configurados suben al 100 %.
+- Si uno deja de girar, sube al 100 % hasta que apliques otra configuración.
+- Si el sensor no responde, el ventilador vuelve a la BIOS.
+- Si el servicio falla o se cuelga, systemd devuelve los ventiladores a la BIOS y lo reinicia a los
+  2 segundos; al volver retoma las curvas.
+
+No lo uses a la vez que `fancontrol` o CoolerControl.
 
 ## Asistente OC (guía de michaelnager, r/ryzen)
 
@@ -147,14 +179,17 @@ esos datos.
 - **Aplicar al iniciar desactivado:** el perfil vive en `/run` y desaparece al reiniciar.
   Así, si un Curve Optimizer demasiado agresivo cuelga el equipo, basta con reiniciar.
 - **Aplicar al iniciar activado:** el perfil se guarda en `/etc/cpu-control/active.json`.
-- **Valores de fábrica:** se capturan en el primer arranque del servicio en cada boot.
+- **Valores de fábrica:** se capturan en el primer arranque del servicio en cada boot. Los de
+  frecuencia se vuelven a leer justo antes del primer cambio, porque otros servicios (como
+  power-profiles-daemon) los ajustan después.
   «Restablecer de fábrica» deshace solo lo que cambió la app.
+- **Ventiladores:** van aparte del perfil, en `fans.json` de las mismas dos carpetas.
 - **Suspensión:** al volver de una suspensión, el perfil se vuelve a aplicar.
 - **Registro:** `journalctl -u cpu-control`
 
 ## Pruebas sin hardware
 
-`make test` simula un Ryzen 5 5500 (con y sin ryzen_smu), un 5950X y un 7800X3D, y un SMU
+`make test` prueba la detección de ventiladores en placas simuladas con distinto cableado, y simula un Ryzen 5 5500 (con y sin ryzen_smu), un 5950X y un 7800X3D, y un SMU
 que rechaza el Curve Optimizer. `make lint` pasa ruff con la configuración de
 `pyproject.toml`. `make icons` regenera los iconos simbólicos de `data/icons` con
 `tools/make-icons.py`.

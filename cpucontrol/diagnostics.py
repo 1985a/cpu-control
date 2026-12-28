@@ -5,6 +5,8 @@ import shutil
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from . import fans
+from .paths import glob, read
 from .system import SystemInfo, chipset
 
 OK, INFO, WARN, ERROR = "ok", "info", "warn", "error"
@@ -65,7 +67,7 @@ def build(si: SystemInfo, status: dict, service_running: bool) -> Report:
                    (status.get("limits") or {}).get("features", {}) if service_running else {},
                    status.get("smu", {}) if service_running else {})
     r = Report()
-    for section in (_cpu, _board, _service, _sensors, _smu_module, _smu_tables, _assistant, _cpufreq):
+    for section in (_cpu, _board, _service, _sensors, _fans, _smu_module, _smu_tables, _assistant, _cpufreq):
         section(ctx, r.checks.append)
     _capabilities(ctx, r)
     return r
@@ -164,6 +166,24 @@ def _sensors(ctx: _Context, add: Callable[[Check], None]) -> None:
         else:
             add(Check("RAPL no disponible", INFO, "El kernel no expone la energía del paquete; se usa la tabla "
                       "PM o zenpower para la potencia.", group="Sensores"))
+
+
+def _fans(_ctx: _Context, add: Callable[[Check], None]) -> None:
+    found = fans.channels()
+    running = {read(p) for p in glob("/proc/[0-9]*/comm")}
+    rival = next((name for name in ("fancontrol", "coolercontrold") if name in running), None)
+    if rival:
+        add(Check(f"{rival} también controla los ventiladores", WARN,
+                  "Dos programas a la vez se pisan: usa solo uno.", f"sudo systemctl disable --now {rival}",
+                  group="Ventiladores"))
+    if found:
+        spinning = sum(bool(c.rpm) for c in found.values())
+        add(Check("Control de ventiladores", OK, f"{len(found)} salidas, {spinning} con un ventilador girando.",
+                  group="Ventiladores"))
+    else:
+        add(Check("Sin control de ventiladores", INFO,
+                  "Ningún módulo publica las salidas de tu placa. Suele ser nct6775 (MSI, ASUS, ASRock) o it87 "
+                  "(Gigabyte). Para averiguarlo:", "sudo sensors-detect", group="Ventiladores"))
 
 
 def _smu_module(ctx: _Context, add: Callable[[Check], None]) -> None:
@@ -286,6 +306,9 @@ def _capabilities(ctx: _Context, r: Report) -> None:
         "SMU" if feats.get("oc") else _why_smu(ctx))
     cap("Boost on/off", bool(f.boost_path), "cpufreq" if f.boost_path else "el driver no lo permite")
     cap("Preferencia de energía (EPP)", bool(f.epps), "amd-pstate activo" if f.epps else "necesita amd-pstate activo")
+    found = fans.channels()
+    cap("Curvas de ventiladores", found, f"{len(found)} salidas" if found else "falta el módulo del sensor de la placa",
+        partial=not found)
     cap("Núcleos preferidos (estrella)", any(c.rank for c in si.cores),
         "CPPC" if any(c.rank for c in si.cores) else "activa CPPC Preferred Cores en la BIOS")
 

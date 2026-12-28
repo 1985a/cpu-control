@@ -1,7 +1,7 @@
 # Paquete local: ejecuta `makepkg -si` dentro de esta carpeta.
 pkgname=cpu-control
-pkgver=0.4.1
-pkgrel=1
+pkgver=0.5.0
+pkgrel=2
 pkgdesc="Monitor y ajuste de procesadores AMD Ryzen al estilo Ryzen Master (GTK4, Wayland)"
 arch=('any')
 license=('GPL-3.0-or-later')

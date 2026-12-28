@@ -84,6 +84,23 @@ def test_failed_restore_is_retried():
     assert fs.limits["ppt"] == fake.PRESETS[KEY]["stock"]["ppt"] and d.touched == {}
 
 
+def test_reset_returns_to_what_the_system_had():
+    """Otro servicio (power-profiles-daemon) cambia el gobernador después de arrancar el nuestro."""
+    d = dmod.Daemon()
+    d.restore()
+    gov = f"{dmod.cpufreq.policies()[0]}/scaling_governor"
+    original = dmod.read(gov)
+    other = "performance" if original != "performance" else "powersave"
+    try:
+        dmod.cpufreq.apply(governor=other)
+        d.apply(Profile(name="x", mode="pbo", governor=original))
+        d.apply(Profile(name="y", mode="pbo", governor=original, epp="power"))   # el segundo perfil no lo olvida
+        dmod.Daemon().restore()                                                  # ni reiniciar el servicio
+        assert dmod.read(gov) == other, dmod.read(gov)
+    finally:
+        dmod.cpufreq.apply(governor=original)
+
+
 def test_module_error_is_a_result():
     os.makedirs(SYSROOT + smumod.SMU_DIR + "/rsmu_cmd")   # abrirlo para escribir da OSError
     r = smumod.Smu().send("rsmu", 1)

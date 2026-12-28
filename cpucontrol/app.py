@@ -21,6 +21,7 @@ from . import APP_ID, __version__, diagnostics, system
 from .common import fmt, hb_chip, icon, lbl, set_hb_chip, temp_level
 from .page_assist import AssistPage
 from .page_diag import DiagPage
+from .page_fans import FansPage
 from .page_history import SAMPLE_MS, History, HistoryPage
 from .page_home import HomePage
 from .page_tune import TuningPage
@@ -34,8 +35,8 @@ MOCK = bool(os.environ.get("CPU_CONTROL_SYSROOT"))
 
 class MainWindow(Adw.ApplicationWindow):
     PAGES = (("home", "Inicio", "cpuc-home-symbolic"), ("hist", "Historial", "cpuc-history-symbolic"),
-             ("tune", "Ajuste", "cpuc-tune-symbolic"), ("assist", "Asistente OC", "cpuc-assist-symbolic"),
-             ("diag", "Diagnóstico", "cpuc-diag-symbolic"))
+             ("tune", "Ajuste", "cpuc-tune-symbolic"), ("fans", "Ventiladores", "cpuc-fan-symbolic"),
+             ("assist", "Asistente OC", "cpuc-assist-symbolic"), ("diag", "Diagnóstico", "cpuc-diag-symbolic"))
 
     def __init__(self, app):
         super().__init__(application=app, title="CPU Control", width_request=880, height_request=480)
@@ -110,7 +111,7 @@ class MainWindow(Adw.ApplicationWindow):
             w.set_visible(not narrow)
         for row in self.rows.values():
             row.icon.set_hexpand(narrow)  # sin texto, el icono va centrado
-        for page in (self.home, self.tune, self.assist):
+        for page in (self.home, self.tune, self.fans, self.assist):
             page.set_layout(layout)
 
     def _build_headerbar(self) -> Adw.HeaderBar:
@@ -146,9 +147,9 @@ class MainWindow(Adw.ApplicationWindow):
         self.side = Gtk.ListBox(css_classes=["navigation-sidebar"], vexpand=True)
         self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE, hexpand=True)
         self.home, self.hist, self.tune, self.diag = HomePage(self), HistoryPage(self), TuningPage(self), DiagPage(self)
-        self.assist = AssistPage(self)
+        self.assist, self.fans = AssistPage(self), FansPage(self)
         self.rows = {}
-        pages = (self.home, self.hist, self.tune, self.assist, self.diag)
+        pages = (self.home, self.hist, self.tune, self.fans, self.assist, self.diag)
         for (key, text, icon_name), page in zip(self.PAGES, pages, strict=True):
             self.stack.add_named(page, key)
             self.rows[key] = self._side_row(key, text, icon_name)
@@ -239,6 +240,7 @@ class MainWindow(Adw.ApplicationWindow):
         self.report = diagnostics.build(self.si, self.status if self.service_running else {}, self.service_running)
         self.home.setup(self.si)
         self.tune.setup()
+        self.fans.setup()
         self.assist.setup()
         self.diag.build()
         n = sum(c.level in ("warn", "error") for c in self.report.checks)
@@ -285,6 +287,8 @@ class MainWindow(Adw.ApplicationWindow):
             self.home.update(x)
         elif page == "hist":
             self.hist.update()
+        elif page == "fans":
+            self.fans.update()
         if self.csv:
             self._csv_row(x)
         act = (self.status.get("active") or {}).get("name") if self.service_running else None
@@ -392,7 +396,8 @@ class MainWindow(Adw.ApplicationWindow):
         bad = [r for r in results if not r.get("ok")]
         if not quiet:
             self.toast(ok_msg if not bad else f"{ok_msg} con {len(bad)} aviso(s): revisa el resultado")
-        self.tune.show_results(results)
+        if "results" in result:   # los ventiladores no son un perfil del procesador
+            self.tune.show_results(results)
         return not bad, result
 
     def copy(self, text):

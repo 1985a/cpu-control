@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import glob as _glob
+import json
 import os
 import re
 
@@ -25,6 +26,10 @@ SESSION_FILE = f"{RUN_DIR}/session.json"
 ETC_DIR = P("/etc/cpu-control")
 BOOT_FILE = f"{ETC_DIR}/active.json"
 SETTINGS_FILE = f"{ETC_DIR}/settings.json"
+FANS_SESSION_FILE = f"{RUN_DIR}/fans.json"
+FANS_ORIGINAL_FILE = f"{RUN_DIR}/fans-original.json"
+FANS_TEST_FILE = f"{RUN_DIR}/fans-test.json"
+FANS_BOOT_FILE = f"{ETC_DIR}/fans.json"
 SMU_DIR = "/sys/kernel/ryzen_smu_drv"
 
 
@@ -69,6 +74,24 @@ def glob(pattern: str) -> list[str]:
 def write(path: str, value: str) -> None:
     with open(P(path), "w") as f:
         f.write(value)
+
+
+def load_json(path: str, default):
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except (OSError, ValueError, RecursionError):
+        return default
+
+
+def save_json(path: str, data, mode=0o644) -> None:
+    os.makedirs(os.path.dirname(path), mode=0o755, exist_ok=True)
+    tmp = path + ".tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+    with os.fdopen(fd, "w") as f:
+        json.dump(data, f, ensure_ascii=False)
+    os.chmod(tmp, mode)
+    os.replace(tmp, path)
 
 
 def _natural(s: str):

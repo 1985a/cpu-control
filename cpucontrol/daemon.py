@@ -6,19 +6,21 @@ Archivos:
   /run/cpu-control/stock.json      valores de fábrica capturados en el primer arranque de este boot
   /run/cpu-control/session.json    perfil aplicado solo hasta reiniciar
   /etc/cpu-control/active.json     perfil que se aplica en cada arranque
+  /run|/etc/cpu-control/fans.json  curvas de los ventiladores (ver fans.py), hasta reiniciar o siempre
 SIGHUP: vuelve a leer la configuración y aplica (lo usa el helper y el gancho de suspensión).
 """
 from __future__ import annotations
 
-import json
 import os
 import signal
+import socket
 import sys
 import time
 
 from . import __version__, cpudb, cpufreq, pmtables, presets, system
+from .fans import FanManager
 from .paths import (BOOT_FILE, RUN_DIR, SESSION_FILE, SETTINGS_FILE, STATUS_FILE, STOCK_FILE, TELEMETRY_FILE,
-                    TOUCHED_FILE, glob, read, read_int)
+                    TOUCHED_FILE, glob, load_json as _load, read, read_int, save_json as _save)
 from .profile import Profile, validate
 from .smu import Smu, SmuError, build_core_map, decode_pm
 
@@ -32,22 +34,17 @@ def log(msg: str) -> None:
     print(msg, flush=True)
 
 
-def _load(path: str, default):
+def notify_watchdog() -> None:
+    """Avisa a systemd de que el bucle sigue vivo: si se cuelga, lo mata y suelta los ventiladores."""
+    address = os.environ.get("NOTIFY_SOCKET")
+    if not address:
+        return
     try:
-        with open(path) as f:
-            return json.load(f)
-    except (OSError, ValueError):
-        return default
-
-
-def _save(path: str, data, mode=0o644) -> None:
-    os.makedirs(os.path.dirname(path), mode=0o755, exist_ok=True)
-    tmp = path + ".tmp"
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
-    with os.fdopen(fd, "w") as f:
-        json.dump(data, f, ensure_ascii=False)
-    os.chmod(tmp, mode)
-    os.replace(tmp, path)
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as s:
+            s.connect("\0" + address[1:] if address.startswith("@") else address)
+            s.send(b"WATCHDOG=1")
+    except OSError as e:
+        log(f"watchdog: {e}")
 
 
 class Rapl:
@@ -102,6 +99,7 @@ class Daemon:
         self.co_probe, self.co_current = self._probe_co()
         self.spec = presets.spec_for(self.si.model_name, self.plat.generation if self.plat else None,
                                      system.chipset(self.si.board_name))
+        self.fans = FanManager(self.spec.tjmax or 95, log)
         self.stock = self._stock()
         self.touched = _load(TOUCHED_FILE, {})
         self.active = {"name": None, "source": None, "results": [], "time": 0}
@@ -248,6 +246,7 @@ class Daemon:
 
     def _apply_cpufreq(self, prof: Profile) -> list[dict]:
         """Lo que el perfil no indica vuelve a fábrica si lo habíamos cambiado."""
+        self._refresh_cpufreq_stock()
         stock, args = self.stock.get("cpufreq", {}), {}
         for k in CPUFREQ_KEYS:
             wanted = getattr(prof, k)
@@ -256,6 +255,16 @@ class Daemon:
                 args[k] = v
                 self.touched[f"cf_{k}"] = wanted is not None
         return cpufreq.apply(**args)
+
+    def _refresh_cpufreq_stock(self) -> None:
+        """Otros servicios (power-profiles-daemon) cambian cpufreq después de arrancar este: mientras
+        la app no haya tocado nada, lo que hay ahora es a lo que debe volver «Restablecer»."""
+        if any(self.touched.get(f"cf_{k}") for k in CPUFREQ_KEYS):
+            return
+        current = cpufreq.capture()
+        if current != self.stock.get("cpufreq"):
+            self.stock["cpufreq"] = current
+            _save(STOCK_FILE, self.stock)
 
     def _apply_oc(self, prof: Profile, feats: dict) -> list[dict]:
         p, t = self.prof, self.touched
@@ -436,7 +445,8 @@ class Daemon:
         }
 
     def telemetry(self) -> dict:
-        return {"time": time.time(), "package_w": self.rapl.read_w(), "pm": self._pm()}
+        return {"time": time.time(), "package_w": self.rapl.read_w(), "pm": self._pm(),
+                "fans": self.fans.report()}
 
     def run(self) -> None:
         signal.signal(signal.SIGHUP, self._hup)
@@ -444,18 +454,27 @@ class Daemon:
         signal.signal(signal.SIGINT, self._term)
         signal.pthread_sigmask(signal.SIG_UNBLOCK, SIGNALS)
         os.makedirs(RUN_DIR, mode=0o755, exist_ok=True)
-        self.apply_configured("inicio")
-        _save(STATUS_FILE, self.status())
-        while self.running:
-            if self.reload_requested:
-                self.reload_requested = False
-                self.apply_configured("recarga")
-                _save(STATUS_FILE, self.status())
-            try:
-                _save(TELEMETRY_FILE, self.telemetry())
-            except OSError as e:
-                log(f"telemetría: {e}")
-            time.sleep(INTERVAL)
+        try:
+            self.apply_configured("inicio")
+            _save(STATUS_FILE, self.status())
+            while self.running:
+                self._step()
+                time.sleep(INTERVAL)
+        finally:
+            self.fans.release_all()
+
+    def _step(self) -> None:
+        if self.reload_requested:
+            self.reload_requested = False
+            self.fans.reload()
+            self.apply_configured("recarga")
+            _save(STATUS_FILE, self.status())
+        self.fans.tick()
+        try:
+            _save(TELEMETRY_FILE, self.telemetry())
+        except OSError as e:
+            log(f"telemetría: {e}")
+        notify_watchdog()
 
     def _hup(self, *_):
         self.reload_requested = True
@@ -468,6 +487,9 @@ def main() -> None:
     if os.geteuid() != 0:
         print("cpu-control-daemon debe ejecutarse como root (systemd).", file=sys.stderr)
         sys.exit(1)
+    if sys.argv[1:] == ["--release-fans"]:   # ExecStopPost: el servicio pudo morir sin soltarlos
+        FanManager(95, log).release_all()
+        return
     # Una recarga mientras se detecta el hardware mataría el proceso: run() la atiende después
     signal.pthread_sigmask(signal.SIG_BLOCK, SIGNALS)
     Daemon().run()

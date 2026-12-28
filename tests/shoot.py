@@ -3,6 +3,7 @@
 python3 tests/shoot.py <salida> <5500|5950x|7800x3d> [--smu] [--page-prefix X]
 Requiere un compositor Wayland (p. ej. weston --backend=headless).
 """
+import json
 import os
 import sys
 import tempfile
@@ -20,6 +21,9 @@ os.environ["XDG_CONFIG_HOME"] = tempfile.mkdtemp(prefix="cpuc-cfg-")
 # stress simulado: estable hasta 4150 MHz
 os.environ["CPU_CONTROL_FAKE_STRESS"] = 'sleep 1; [ "$CPU_CONTROL_TEST_MHZ" -le 4150 ]'
 ASSIST = "--assist" in sys.argv
+os.environ["CPU_CONTROL_FAKE_SENSORS"] = json.dumps({"nct6795-isa-0a20": {
+    name: {f"fan{i}_input": 1} for i, name in enumerate(
+        ("System Fan 3", "CPU Fan", "System Fan 1", "System Fan 4", "System Fan 2", "NVME Exhaust Fan"), 1)}})
 import fake
 
 fake.build(root, KEY, smu=SMU)
@@ -49,13 +53,18 @@ if SMU:
         {"item": "Curve Optimizer por núcleo", "ok": True, "msg": "−15, −10, −20, −15, −10, −20"}]}
     d.co_probe, d.co_current = d._probe_co()
 dmod._save(dmod.STATUS_FILE, d.status())
+from cpucontrol import fans as fmod
+
+curves = {fid: {"mode": "curve", "source": fmod.cpu_source(fmod.sources()).id, "curve": [[35, 30], [50, 45], [65, 70], [75, 100]],
+                "hysteresis": 3} for fid in list(fmod.channels())[1:3]}
+dmod._save(fmod.FANS_SESSION_FILE, {"fans": curves, "saved": 1})
 stop = threading.Event()
 threading.Thread(target=fake.live, args=(root, KEY, fs, d, stop), daemon=True).start()
 
 from cpucontrol import app as A
 from gi.repository import GLib, Gtk
 
-pages = ["home", "hist", "tune", "assist", "diag"]
+pages = ["home", "hist", "tune", "fans", "assist", "diag"]
 
 
 def snap(win, name):

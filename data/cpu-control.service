@@ -1,13 +1,19 @@
 [Unit]
 Description=CPU Control — telemetría y perfiles para procesadores AMD Ryzen
 After=systemd-modules-load.service
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
 ExecStart=/usr/lib/cpu-control/cpu-control-daemon
+# Si el proceso muere o se cuelga, los ventiladores vuelven al control de la BIOS
+ExecStopPost=/usr/lib/cpu-control/cpu-control-daemon --release-fans
+WatchdogSec=30
+NotifyAccess=main
 ExecReload=/bin/kill -HUP $MAINPID
-Restart=on-failure
-RestartSec=5
+# Siempre y sin límite de intentos: las curvas de los ventiladores dependen de él
+Restart=always
+RestartSec=2
 Nice=5
 # Aislamiento. Escribe en /sys (cpufreq, ryzen_smu) y en /run/cpu-control, así que NO
 # se usa ProtectKernelTunables (dejaría /sys en solo lectura). Tampoco PrivateDevices ni

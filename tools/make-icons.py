@@ -305,6 +305,14 @@ def refresh():
     return svg(arc_band(8, 8, 7, 5.3, 300, 200), poly((15.6, 1.2), (15.6, 6.8), (10, 6.8)))
 
 
+def fan():
+    blade = "M8 6.9 C6.2 4.5 6.4 0.9 9.4 0.9 C12.3 0.9 11.6 4.6 8 6.9 Z"
+    paths = [f'<path transform="rotate({a} 8 8)" d="{blade}"/>' for a in (0, 90, 180, 270)]
+    hub = f'<path fill-rule="evenodd" d="{circle(8, 8, 2.4) + circle(8, 8, 1.1)}"/>'
+    return ('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">'
+            + "".join(paths) + hub + "</svg>\n")
+
+
 def flask():
     return svg(("M5.4 0.8 H10.6 V2.4 H9.6 V6 L14.6 13 C15.3 14 14.6 15.2 13.4 15.2 H2.6 C1.4 15.2 0.7 14 1.4 13 "
                 "L6.4 6 V2.4 H5.4 Z M5.2 10.4 L3.4 13.2 H12.6 L10.8 10.4 Z", "evenodd"))
@@ -329,7 +337,7 @@ ICONS = {
     # acciones
     "cpuc-boot": power, "cpuc-reset": reset, "cpuc-save": save, "cpuc-trash": trash, "cpuc-copy": copy,
     "cpuc-terminal": compute, "cpuc-play": play, "cpuc-stop": stop, "cpuc-refresh": refresh,
-    "cpuc-flask": flask,
+    "cpuc-flask": flask, "cpuc-fan": fan,
 }
 
 

@@ -109,6 +109,8 @@ window.cpu { background-color: #0e1014; color: #e8ecf1; }
 .fix-box .fix { border: none; background-color: transparent; padding: 6px 0; }
 .fix-box image { color: #8b95a3; }
 .log-row { padding: 3px 0; }
+.change-row { background-color: #1b2028; border-radius: 10px; padding: 7px 12px; }
+.change-new { color: #ff7a45; font-weight: 700; }
 
 /* barra lateral */
 .sidebar row { margin: 2px 8px; transition: background-color 200ms ease, color 200ms ease; }

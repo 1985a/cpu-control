@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from itertools import pairwise
 
 from .fan_test import FanTest
+from .i18n import es, tk, tr
 from .paths import (FANS_BOOT_FILE, FANS_ORIGINAL_FILE, FANS_SESSION_FILE, FANS_TEST_FILE, P, exists, glob,
                     load_json, read, read_int, save_json, write)
 from .profile import ValidationError
@@ -21,9 +22,9 @@ FLOOR = 20                    # %: por debajo muchos ventiladores (y bombas) se 
 T_MIN, T_MAX = 20, 100        # °C de la curva
 MAX_POINTS = 12
 DEFAULT_CURVE = [(35, 30), (50, 45), (65, 70), (75, 100)]
-PRESETS = (("Silenciosa", [(40, 25), (60, 40), (72, 65), (82, 100)]),
-           ("Equilibrada", DEFAULT_CURVE),
-           ("Rendimiento", [(30, 45), (50, 65), (62, 85), (70, 100)]))
+PRESETS = ((tk("Silenciosa"), [(40, 25), (60, 40), (72, 65), (82, 100)]),
+           (tk("Equilibrada"), DEFAULT_CURVE),
+           (tk("Rendimiento"), [(30, 45), (50, 65), (62, 85), (70, 100)]))
 # Ejemplo de Noctua para ventiladores PWM de caja, según la temperatura del procesador; en el disipador
 # recomienda sumar un 10 %
 NOCTUA = [(20, 20), (40, 40), (55, 60), (70, 70), (90, 100)]
@@ -106,7 +107,7 @@ def sources() -> dict[str, Source]:
             channel = os.path.basename(p).removesuffix("_input")
             sid = f"{base}:{channel}"
             if name in CPU_CHIPS:
-                out[sid] = Source(sid, "Procesador", p, cpu=True)
+                out[sid] = Source(sid, tk("Procesador"), p, cpu=True)
             else:
                 out[sid] = Source(sid, f"{name} · {labels[p] or channel}", p)
     # el procesador primero: es la opción por defecto
@@ -147,22 +148,22 @@ def bios_source(ch: Channel, srcs: dict[str, Source]) -> str | None:
 # --- configuración ----------------------------------------------------------
 def _int(v, label: str, lo: int, hi: int) -> int:
     if isinstance(v, bool) or not isinstance(v, int) or not lo <= v <= hi:
-        raise ValidationError(f"{label} fuera de rango ({lo} a {hi})")
+        raise ValidationError(tr("{label} fuera de rango ({lo} a {hi})", label=label, lo=lo, hi=hi))
     return v
 
 
 def _curve(points) -> list[list[int]]:
     if not isinstance(points, list) or not 2 <= len(points) <= MAX_POINTS:
-        raise ValidationError(f"La curva necesita entre 2 y {MAX_POINTS} puntos")
+        raise ValidationError(tr("La curva necesita entre 2 y {n} puntos", n=MAX_POINTS))
     out: list[list[int]] = []
     for point in points:
         if not isinstance(point, list) or len(point) != 2:
-            raise ValidationError("Punto de curva inválido")
-        t, v = _int(point[0], "Temperatura de la curva", T_MIN, T_MAX), _int(point[1], "Velocidad", FLOOR, 100)
+            raise ValidationError(tr("Punto de curva inválido"))
+        t, v = _int(point[0], tr("Temperatura de la curva"), T_MIN, T_MAX), _int(point[1], tr("Velocidad"), FLOOR, 100)
         if out and t <= out[-1][0]:
-            raise ValidationError("Las temperaturas de la curva deben ir en aumento")
+            raise ValidationError(tr("Las temperaturas de la curva deben ir en aumento"))
         if out and v < out[-1][1]:
-            raise ValidationError("La curva no puede bajar de velocidad cuando sube la temperatura")
+            raise ValidationError(tr("La curva no puede bajar de velocidad cuando sube la temperatura"))
         out.append([t, v])
     return out
 
@@ -170,23 +171,23 @@ def _curve(points) -> list[list[int]]:
 def validate(config, chans: dict | None = None, srcs: dict | None = None) -> dict[str, dict]:
     """Devuelve solo los campos conocidos. Con `chans` y `srcs` exige además que existan en el equipo."""
     if not isinstance(config, dict) or len(config) > 64:
-        raise ValidationError("Configuración de ventiladores inválida")
+        raise ValidationError(tr("Configuración de ventiladores inválida"))
     out = {}
     for fid, c in config.items():
         if not isinstance(c, dict) or (chans is not None and fid not in chans):
-            raise ValidationError("Ese ventilador no existe en este equipo")
+            raise ValidationError(tr("Ese ventilador no existe en este equipo"))
         if c.get("mode") == "fixed":
-            out[fid] = {"mode": "fixed", "fixed": _int(c.get("fixed"), "Velocidad fija", FLOOR, 100)}
+            out[fid] = {"mode": "fixed", "fixed": _int(c.get("fixed"), tr("Velocidad fija"), FLOOR, 100)}
         elif c.get("mode") == "curve":
             source = c.get("source")
             if not isinstance(source, str) or (srcs is not None and source not in srcs):
-                raise ValidationError("Ese sensor de temperatura no existe en este equipo")
+                raise ValidationError(tr("Ese sensor de temperatura no existe en este equipo"))
             out[fid] = {"mode": "curve", "source": source, "curve": _curve(c.get("curve")),
-                        "hysteresis": _int(c.get("hysteresis", 3), "Histéresis", 0, 15)}
+                        "hysteresis": _int(c.get("hysteresis", 3), tr("Histéresis"), 0, 15)}
         else:
-            raise ValidationError("Modo de ventilador inválido")
+            raise ValidationError(tr("Modo de ventilador inválido"))
         if c.get("tach") is not None:
-            out[fid]["tach"] = _int(c["tach"], "Medidor de RPM", 1, 32)
+            out[fid]["tach"] = _int(c["tach"], tr("Medidor de RPM"), 1, 32)
     return out
 
 
@@ -363,7 +364,7 @@ class FanManager:
     def _drive(self, fid: str, fan: _Fan) -> None:
         ch = self.channels.get(fid)
         if ch is None:
-            fan.report = {"state": "missing", "msg": "no se encuentra: ¿falta el módulo del sensor?", "pct": None}
+            fan.report = {"state": "missing", "msg": es("no se encuentra: ¿falta el módulo del sensor?"), "pct": None}
             return
         fan.watch(ch.rpm_of(fan.cfg.get("tach")))
         state, msg = "ok", ""
@@ -373,20 +374,21 @@ class FanManager:
             temp = source.read() if source else None
             pct = fan.follower.update(temp) if temp is not None else None
         if self.hot:
-            state, msg, pct = "hot", "procesador muy caliente: al 100 %", 100
+            state, msg, pct = "hot", es("procesador muy caliente: al 100 %"), 100
         elif fan.stalled:
-            state, msg, pct = "stalled", "se paró: al 100 % hasta que apliques otra curva", 100
+            state, msg, pct = "stalled", es("se paró: al 100 % hasta que apliques otra curva"), 100
         elif pct is None:
             self._release(fid)
             fan.written = None
-            fan.report = {"state": "sensor", "msg": "el sensor no responde: lo controla la BIOS", "pct": None}
+            fan.report = {"state": "sensor", "msg": es("el sensor no responde: lo controla la BIOS"), "pct": None}
             return
         try:
             self._set(ch, fan, max(FLOOR, pct))
         except OSError as e:
             self._release(fid)
             fan.written = None
-            fan.report = {"state": "error", "msg": f"no se pudo controlar: {e.strerror or e}", "pct": None}
+            fan.report = {"state": "error", "pct": None,
+                          "msg": es("no se pudo controlar: {strerror}", strerror=e.strerror or e)}
             return
         fan.report = {"state": state, "msg": msg, "pct": max(FLOOR, pct)}
 
@@ -428,7 +430,7 @@ class FanManager:
 
     def release_all(self) -> None:
         if self.test and not self.test.done:
-            self.test.finish("el servicio se detuvo")
+            self.test.finish(es("el servicio se detuvo"))
         if self.original:
             self._discover()
             for fid in list(self.original):

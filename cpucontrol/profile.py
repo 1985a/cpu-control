@@ -3,18 +3,22 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from dataclasses import asdict, dataclass, field
+
+from .i18n import LANGUAGES, es, tk, tr, tr_message
 
 MODES = ("eco", "stock", "pbo", "manual")
 CO_MODES = ("off", "all", "per_core")
 INT_FIELDS = ("tctl", "scalar", "co_all", "oc_mhz", "min_mhz", "max_mhz")
 USER_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), "cpu-control")
 USER_PROFILES = os.path.join(USER_DIR, "profiles.json")
+USER_CONFIG = os.path.join(USER_DIR, "config.json")
 
 
 @dataclass
 class Profile:
-    name: str = "Personalizado"
+    name: str = tk("Personalizado")
     mode: str = "pbo"
     # Límites PBO (None = no tocar)
     ppt: float | None = None        # W
@@ -42,7 +46,7 @@ class Profile:
     @classmethod
     def from_dict(cls, d: dict) -> Profile:
         if not isinstance(d, dict):
-            raise TypeError("el perfil no es un objeto")
+            raise TypeError(es("el perfil no es un objeto"))
         p = cls()
         for k in asdict(p):
             if k in d:
@@ -63,20 +67,20 @@ def _num(v, label, lo, hi, integer=False):
     if v is None:
         return
     if isinstance(v, bool) or not isinstance(v, (int, float)):
-        raise ValidationError(f"{label}: valor inválido")
+        raise ValidationError(tr("{label}: valor inválido", label=label))
     if not (lo <= v <= hi):   # también descarta NaN e infinitos, que int() no admite
-        raise ValidationError(f"{label} fuera de rango ({lo:g} a {hi:g})")
+        raise ValidationError(tr("{label} fuera de rango ({lo} a {hi})", label=label, lo=f"{lo:g}", hi=f"{hi:g}"))
     if integer and int(v) != v:
-        raise ValidationError(f"{label}: debe ser un número entero")
+        raise ValidationError(tr("{label}: debe ser un número entero", label=label))
 
 
 def validate(p: Profile, lim: dict) -> Profile:
     """`lim` viene de status.json (lo calcula el servicio con root a partir del hardware real)."""
     feats = lim.get("features", {})
     if not isinstance(p.name, str) or not (1 <= len(p.name) <= 40) or not p.name.isprintable():
-        raise ValidationError("Nombre de perfil inválido")
+        raise ValidationError(tr("Nombre de perfil inválido"))
     if p.mode not in MODES:
-        raise ValidationError("Modo inválido")
+        raise ValidationError(tr("Modo inválido"))
     if p.mode == "stock":
         return Profile(name=p.name, mode="stock")   # lo demás no se usa ni se valida: no se guarda
     _check_limits(p, lim, feats)
@@ -91,74 +95,74 @@ def _check_limits(p: Profile, lim: dict, feats: dict) -> None:
         v = getattr(p, key)
         if v is not None:
             if not feats.get("limits"):
-                raise ValidationError(f"{label}: no disponible en este equipo")
+                raise ValidationError(tr("{label}: no disponible en este equipo", label=label))
             _num(v, label, *lim[key])
     if p.tctl is not None:
         if not feats.get("limits"):
-            raise ValidationError("Límite de temperatura no disponible")
-        _num(p.tctl, "Límite de temperatura", *lim["tctl"], integer=True)
+            raise ValidationError(tr("Límite de temperatura no disponible"))
+        _num(p.tctl, tr("Límite de temperatura"), *lim["tctl"], integer=True)
     if p.scalar is not None:
         if not feats.get("scalar"):
-            raise ValidationError("Escalar PBO no disponible")
-        _num(p.scalar, "Escalar PBO", 1, 10, integer=True)
+            raise ValidationError(tr("Escalar PBO no disponible"))
+        _num(p.scalar, tr("Escalar PBO"), 1, 10, integer=True)
 
 
 def _check_co(p: Profile, lim: dict, feats: dict) -> None:
     if p.co_mode not in CO_MODES:
-        raise ValidationError("Modo de Curve Optimizer inválido")
+        raise ValidationError(tr("Modo de Curve Optimizer inválido"))
     if p.co_mode == "off":
         return
     if p.mode == "manual":
-        raise ValidationError("Curve Optimizer no se usa en modo manual")
+        raise ValidationError(tr("Curve Optimizer no se usa en modo manual"))
     if not feats.get("co"):
-        raise ValidationError("Curve Optimizer no disponible en este equipo")
+        raise ValidationError(tr("Curve Optimizer no disponible en este equipo"))
     lo, hi = lim["co"]
     if p.co_mode == "all":
         _num(p.co_all, "Curve Optimizer", lo, hi, integer=True)
         return
     if not feats.get("co_per_core"):
-        raise ValidationError("Curve Optimizer por núcleo no disponible (mapa de núcleos sin verificar)")
+        raise ValidationError(tr("Curve Optimizer por núcleo no disponible (mapa de núcleos sin verificar)"))
     if len(p.co_cores) != lim.get("cores", -1):
-        raise ValidationError("Curve Optimizer: número de núcleos incorrecto")
+        raise ValidationError(tr("Curve Optimizer: número de núcleos incorrecto"))
     for i, v in enumerate(p.co_cores):
-        _num(v, f"Curve Optimizer núcleo {i}", lo, hi, integer=True)
+        _num(v, tr("Curve Optimizer núcleo {i}", i=i), lo, hi, integer=True)
 
 
 def _check_oc(p: Profile, lim: dict, feats: dict) -> None:
     if p.mode != "manual":
         if p.oc_mhz is not None or p.oc_volts is not None:
-            raise ValidationError("Frecuencia/voltaje manual solo en modo Manual")
+            raise ValidationError(tr("Frecuencia/voltaje manual solo en modo Manual"))
         return
     if not feats.get("oc"):
-        raise ValidationError("OC manual no disponible en este equipo")
+        raise ValidationError(tr("OC manual no disponible en este equipo"))
     if p.oc_mhz is None or p.oc_volts is None:
-        raise ValidationError("OC manual: indica frecuencia y voltaje")
-    _num(p.oc_mhz, "Frecuencia manual", *lim["oc_mhz"], integer=True)
-    _num(p.oc_volts, "Voltaje manual", *lim["oc_volts"])
+        raise ValidationError(tr("OC manual: indica frecuencia y voltaje"))
+    _num(p.oc_mhz, tr("Frecuencia manual"), *lim["oc_mhz"], integer=True)
+    _num(p.oc_volts, tr("Voltaje manual"), *lim["oc_volts"])
 
 
 def _check_cpufreq(p: Profile, lim: dict, feats: dict) -> None:
     if p.boost is not None and not isinstance(p.boost, bool):
-        raise ValidationError("Boost inválido")
+        raise ValidationError(tr("Boost inválido"))
     if p.boost is not None and not feats.get("boost"):
-        raise ValidationError("Control de boost no disponible")
+        raise ValidationError(tr("Control de boost no disponible"))
     if p.epp is not None and p.epp not in lim.get("epps", []):
-        raise ValidationError("Preferencia de energía (EPP) no disponible")
+        raise ValidationError(tr("Preferencia de energía (EPP) no disponible"))
     if p.governor is not None and p.governor not in lim.get("governors", []):
-        raise ValidationError("Gobernador no disponible")
+        raise ValidationError(tr("Gobernador no disponible"))
     fr = lim.get("freq_mhz")
-    for v, label in ((p.min_mhz, "Frecuencia mínima"), (p.max_mhz, "Frecuencia máxima")):
+    for v, label in ((p.min_mhz, tr("Frecuencia mínima")), (p.max_mhz, tr("Frecuencia máxima"))):
         if v is not None:
             if not fr:
-                raise ValidationError(f"{label}: no disponible")
+                raise ValidationError(tr("{label}: no disponible", label=label))
             _num(v, label, fr[0], fr[1], integer=True)
     if p.min_mhz is not None and p.max_mhz is not None and p.min_mhz > p.max_mhz:
-        raise ValidationError("La frecuencia mínima es mayor que la máxima")
+        raise ValidationError(tr("La frecuencia mínima es mayor que la máxima"))
 
 
 # --- Preajustes ------------------------------------------------------------
 def preset(mode: str, lim: dict, stock: dict, cores: int) -> Profile:
-    names = {"eco": "Eco", "stock": "Fábrica", "pbo": "PBO", "manual": "Manual"}
+    names = {"eco": "Eco", "stock": tk("Fábrica"), "pbo": "PBO", "manual": tk("Manual")}
     p = Profile(name=names[mode], mode=mode)
     feats = lim.get("features", {})
     if mode == "eco" and feats.get("limits") and stock.get("ppt"):
@@ -201,3 +205,36 @@ def save_user_profiles(profiles: list[Profile]) -> None:
     with open(tmp, "w") as f:
         json.dump([p.to_dict() for p in profiles], f, indent=2, ensure_ascii=False)
     os.replace(tmp, USER_PROFILES)
+
+
+# Los nombres propios de la app se guardan en español y se ven en el idioma elegido
+OWN_NAMES = {tk("Personalizado"), "Eco", tk("Fábrica"), "PBO", tk("Manual"), tk(
+        "Asistente"), tk("OC manual (asistente)"),
+             tk("Silencioso"), tk("Eficiente (recomendado)"), tk("Rendimiento"), tk("Máximo PBO"), tk("Solo undervolt"),
+             "Undervolt X3D", tk("Ahorro sin SMU")}
+GUIDE_NAME = re.compile(r"Manual \d\.\d\d V \(guía r/ryzen\)")
+
+
+def profile_label(name: str) -> str:
+    """Nombre para mostrar; los que puso el usuario no se tocan."""
+    if name in OWN_NAMES:
+        return tr(name)
+    return tr_message(name) if GUIDE_NAME.fullmatch(name) else name
+
+
+# --- Idioma de la interfaz -------------------------------------------------
+def load_language() -> str:
+    try:
+        with open(USER_CONFIG, encoding="utf-8") as f:
+            language = json.load(f)["language"]
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        return "auto"
+    return language if isinstance(language, str) and language in LANGUAGES else "auto"
+
+
+def save_language(language: str) -> None:
+    os.makedirs(USER_DIR, exist_ok=True)
+    tmp = USER_CONFIG + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump({"language": language}, f)
+    os.replace(tmp, USER_CONFIG)

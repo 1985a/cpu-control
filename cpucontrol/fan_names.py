@@ -11,16 +11,17 @@ import subprocess
 from dataclasses import dataclass
 
 from .fans import Channel, Source
+from .i18n import tk, tr
 from .paths import SYSROOT, read
 
 # en orden: «CPU Pump» es una bomba y «NVME Exhaust» es del disco aunque diga «exhaust»
-OWNERS = (("Bomba de agua", ("PUMP", "AIO", "BOMBA")),
-          ("Disco NVMe", ("NVME", "M.2", "SSD")),
-          ("Tarjeta gráfica", ("GPU", "VGA", "GRÁFICA")),
-          ("Fuente", ("PSU", "POWER SUPPLY", "FUENTE")),
-          ("Placa", ("CHIPSET", "PCH", "VRM", "MOTHERBOARD", "PLACA")),
-          ("Procesador", ("CPU", "PROCESADOR", "DISIPADOR")),
-          ("Caja", ("SYS", "CHASSIS", "CHA_", "CASE", "CAJA", "FRONT", "REAR", "TRASER", "EXHAUST", "INTAKE")))
+OWNERS = ((tk("Bomba de agua"), ("PUMP", "AIO", "BOMBA")),
+          (tk("Disco NVMe"), ("NVME", "M.2", "SSD")),
+          (tk("Tarjeta gráfica"), ("GPU", "VGA", "GRÁFICA")),
+          (tk("Fuente"), ("PSU", "POWER SUPPLY", "FUENTE")),
+          (tk("Placa"), ("CHIPSET", "PCH", "VRM", "MOTHERBOARD", "PLACA")),
+          (tk("Procesador"), ("CPU", "PROCESADOR", "DISIPADOR")),
+          (tk("Caja"), ("SYS", "CHASSIS", "CHA_", "CASE", "CAJA", "FRONT", "REAR", "TRASER", "EXHAUST", "INTAKE")))
 # qué fanN suele llevar el procesador: Nuvoton llama a sus entradas SYSFAN, CPUFAN, AUXFAN…; ITE y
 # Fintek empiezan por la de la CPU
 CPU_FAN = (("nct67", 2), ("nct61", 2), ("it8", 1), ("f718", 1), ("f814", 1))
@@ -73,32 +74,35 @@ def identify(ch: Channel, labels: dict[tuple[str, str], str], custom: str | None
     """`measured` es lo que averiguó la detección automática (fan_test.py) sobre ese ventilador."""
     label = labels.get((ch.chip, f"fan{ch.index}"))
     driver = read(ch.path.replace("/pwm", "/fan") + "_label")
-    known = [(custom, "por el nombre que le pusiste"), (label, "según sensors"), (driver, "según el driver")]
-    name = next((n for n, _ in known if n), f"Ventilador {ch.index}")
+    unnamed = tr("Ventilador {n}", n=ch.index)
+    known = [(custom, tr("por el nombre que le pusiste")), (label, tr("según sensors")), (driver, tr(
+            "según el driver"))]
+    name = next((n for n, _ in known if n), unnamed)
     for text, why in known:
         if text and (owner := owner_of(text)):
             if measured and measured.get("cpu") is not None and measured["cpu"] != (owner == "Procesador"):
-                note = ("; pero en la detección es el que más enfría el procesador" if measured["cpu"] else
-                        "; en la detección no enfría el procesador")
+                note = (tr("; pero en la detección es el que más enfría el procesador") if measured["cpu"] else
+                        tr("; en la detección no enfría el procesador"))
                 return Identity(name, owner, why + note)
             return Identity(name, owner, why)
     if measured and measured.get("cpu") is not None:
         cpu = measured["cpu"]
-        name = name if name != f"Ventilador {ch.index}" else f"{'Procesador' if cpu else 'Caja'} ({ch.index})"
+        name = name if name != unnamed else f"{tr('Procesador') if cpu else tr('Caja')} ({ch.index})"
         return Identity(name, "Procesador" if cpu else "Caja",
-                        f"medido: el procesador sube {max(0, measured['delta']):.1f} °C cuando baja de velocidad")
+                        tr("medido: el procesador sube {delta} °C cuando baja de velocidad",
+                           delta=f"{max(0, measured['delta']):.1f}"))
     if measured and not measured.get("tach"):
-        return Identity(name, None, "en la detección no respondió ningún ventilador")
+        return Identity(name, None, tr("en la detección no respondió ningún ventilador"))
     usual = next((index for prefix, index in CPU_FAN if ch.chip.startswith(prefix)), None)
     if usual:
         return Identity(name, "Procesador" if ch.index == usual else "Caja",
-                        "probable, por el orden habitual del chip")
-    return Identity(name, None, "no se sabe a qué pertenece: usa «Detectar a qué pertenecen» o ponle un nombre")
+                        tr("probable, por el orden habitual del chip"))
+    return Identity(name, None, tr("no se sabe a qué pertenece: usa «Detectar a qué pertenecen» o ponle un nombre"))
 
 
 def source_name(src: Source, labels: dict[tuple[str, str], str]) -> str:
     """Nombre del sensor de temperatura; el del procesador ya es claro."""
     label = labels.get((src.id.split("@")[0], src.id.rsplit(":", 1)[1]))
     if not label or src.cpu or src.name.endswith(f" · {label}"):   # el del driver: ya está, y con su chip
-        return src.name
+        return tr(src.name) if src.cpu else src.name
     return label

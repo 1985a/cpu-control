@@ -322,6 +322,12 @@ def thread():
     return svg("".join(rrect(x, 1, 2.6, 14, 1.3) for x in (1.4, 5.1, 8.8, 12.4)))
 
 
+def globe():
+    return svg((circle(8, 8, 7.2) + circle(8, 8, 5.8), "evenodd"), rect(1.6, 7.3, 12.8, 1.4),
+               ("M8 1 C11.6 4.6 11.6 11.4 8 15 C4.4 11.4 4.4 4.6 8 1 Z "
+                "M8 3.2 C10 6 10 10 8 12.8 C6 10 6 6 8 3.2 Z", "evenodd"))
+
+
 ICONS = {
     # navegación
     "cpuc-home": home, "cpuc-history": pulse, "cpuc-tune": sliders, "cpuc-assist": wand, "cpuc-diag": shield,
@@ -337,7 +343,7 @@ ICONS = {
     # acciones
     "cpuc-boot": power, "cpuc-reset": reset, "cpuc-save": save, "cpuc-trash": trash, "cpuc-copy": copy,
     "cpuc-terminal": compute, "cpuc-play": play, "cpuc-stop": stop, "cpuc-refresh": refresh,
-    "cpuc-flask": flask, "cpuc-fan": fan,
+    "cpuc-flask": flask, "cpuc-fan": fan, "cpuc-globe": globe,
 }
 
 

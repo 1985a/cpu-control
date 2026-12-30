@@ -6,6 +6,7 @@ LIBDIR  := $(DESTDIR)$(PREFIX)/lib/cpu-control
 
 install:
 	install -Dm644 -t $(LIBDIR)/cpucontrol cpucontrol/*.py
+	install -Dm644 -t $(LIBDIR)/cpucontrol/i18n cpucontrol/i18n/*.json
 	install -Dm644 -t $(LIBDIR)/data/icons data/icons/*.svg
 	install -Dm755 bin/cpu-control-helper $(LIBDIR)/cpu-control-helper
 	install -Dm755 bin/cpu-control-daemon $(LIBDIR)/cpu-control-daemon
@@ -36,6 +37,8 @@ test:
 	python3 tests/test_robustness.py
 	python3 tests/test_fans.py
 	python3 tests/test_fan_detect.py
+	python3 tests/test_changes.py
+	python3 tests/test_i18n.py
 
 # Análisis estático (configuración en pyproject.toml)
 lint:

@@ -1,6 +1,6 @@
 """Arranca la interfaz con un equipo simulado y guarda capturas de cada página.
 
-python3 tests/shoot.py <salida> <5500|5950x|7800x3d> [--smu] [--page-prefix X]
+python3 tests/shoot.py <salida> <5500|5950x|7800x3d> [--smu] [--page-prefix X] [--lang es|en]
 Requiere un compositor Wayland (p. ej. weston --backend=headless).
 """
 import json
@@ -20,6 +20,8 @@ os.environ["CPU_CONTROL_SYSROOT"] = root
 os.environ["XDG_CONFIG_HOME"] = tempfile.mkdtemp(prefix="cpuc-cfg-")
 # stress simulado: estable hasta 4150 MHz
 os.environ["CPU_CONTROL_FAKE_STRESS"] = 'sleep 1; [ "$CPU_CONTROL_TEST_MHZ" -le 4150 ]'
+LANG = sys.argv[sys.argv.index("--lang") + 1] if "--lang" in sys.argv else "es"
+os.environ["CPU_CONTROL_LANG"] = LANG
 ASSIST = "--assist" in sys.argv
 os.environ["CPU_CONTROL_FAKE_SENSORS"] = json.dumps({"nct6795-isa-0a20": {
     name: {f"fan{i}_input": 1} for i, name in enumerate(
@@ -61,7 +63,7 @@ dmod._save(fmod.FANS_SESSION_FILE, {"fans": curves, "saved": 1})
 stop = threading.Event()
 threading.Thread(target=fake.live, args=(root, KEY, fs, d, stop), daemon=True).start()
 
-from cpucontrol import app as A
+from cpucontrol import app as A, i18n
 from gi.repository import GLib, Gtk
 
 pages = ["home", "hist", "tune", "fans", "assist", "diag"]
@@ -98,6 +100,7 @@ def run(app):
     GLib.timeout_add(6000, lambda: (GLib.timeout_add(2000, step), False)[1])
 
 
+i18n.setup(LANG)
 a = A.App()
 a.connect("activate", lambda x: GLib.idle_add(run, x))
 a.run([])

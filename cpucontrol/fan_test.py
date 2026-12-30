@@ -14,6 +14,8 @@ from collections.abc import Generator
 from statistics import mean
 from typing import TYPE_CHECKING, Any
 
+from .i18n import es
+
 if TYPE_CHECKING:
     from .fans import Channel, Source
 
@@ -40,7 +42,7 @@ class FanTest:
         self.critical = critical
         self.done = False
         self.error: str | None = None
-        self.phase = "Preparando"
+        self.phase = es("Preparando")
         self.result: dict[str, dict] = {}
         self.outputs: dict[str, Any] = {}
         self._speeds = dict.fromkeys(channels, FULL)
@@ -54,7 +56,7 @@ class FanTest:
         """Avanza un segundo y devuelve la velocidad que toca en cada salida."""
         temp = self._temp()
         if temp is not None and temp >= self.critical:
-            self.finish("el procesador se calentó demasiado")
+            self.finish(es("el procesador se calentó demasiado"))
             return {}
         self._elapsed += 1
         try:
@@ -82,15 +84,15 @@ class FanTest:
         try:
             yield from self._find_cpu_fan(found)
         except TooHotError:
-            self.error = "el procesador se calienta demasiado para medir cuál es su ventilador"
+            self.error = es("el procesador se calienta demasiado para medir cuál es su ventilador")
         finally:
             self._stop_load()
 
     def _find_tachs(self) -> Step:
-        self.phase = "Arrancando todos los ventiladores"
+        self.phase = es("Arrancando todos los ventiladores")
         yield from self._hold(2 * SETTLE)
         for n, (fid, ch) in enumerate(self.channels.items(), 1):
-            self.phase = f"Buscando el ventilador de la salida {n} de {len(self.channels)}"
+            self.phase = es("Buscando el ventilador de la salida {n} de {n2}", n=n, n2=len(self.channels))
             before = self._tachs(ch)
             self._speeds[fid] = LOW
             yield from self._hold(SETTLE)
@@ -103,13 +105,13 @@ class FanTest:
             yield from self._hold(RECOVER)
 
     def _find_cpu_fan(self, found: list[str]) -> Step:
-        self.phase = "Calentando el procesador"
+        self.phase = es("Calentando el procesador")
         self._speeds = dict.fromkeys(self.channels, BASE)
         self._start_load()
         before = yield from self._soak(WARM_UP)
         deltas = {}
         for n, fid in enumerate(found, 1):
-            self.phase = f"Midiendo cuánto enfría el ventilador {n} de {len(found)}"
+            self.phase = es("Midiendo cuánto enfría el ventilador {n} de {n2}", n=n, n2=len(found))
             self._speeds[fid] = LOW
             low = yield from self._soak(SOAK)
             self._speeds[fid] = BASE

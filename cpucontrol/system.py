@@ -6,6 +6,7 @@ import re
 from dataclasses import dataclass, field
 
 from . import cpudb
+from .i18n import tk, tr
 from .paths import exists, glob, parse_cpulist, read, read_int
 
 
@@ -43,7 +44,7 @@ class Module:
 
 @dataclass
 class SystemInfo:
-    model_name: str = "Desconocido"
+    model_name: str = tk("Desconocido")
     vendor: str = ""
     family: int = 0
     model: int = 0
@@ -236,7 +237,7 @@ def detect() -> SystemInfo:
     si = SystemInfo()
     info = _cpuinfo()
     si.vendor = info.get("vendor_id", "")
-    si.model_name = re.sub(r"\s+", " ", info.get("model name", "Desconocido")).replace(" Processor", "").strip()
+    si.model_name = re.sub(r"\s+", " ", info.get("model name", tr("Desconocido"))).replace(" Processor", "").strip()
     try:
         si.family = int(info.get("cpu family", "0"))
         si.model = int(info.get("model", "0"))

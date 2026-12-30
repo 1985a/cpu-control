@@ -20,6 +20,7 @@ import shutil
 from dataclasses import asdict, dataclass, field
 
 from . import paths
+from .i18n import es, tk
 from .profile import USER_DIR
 
 STATE_FILE = os.path.join(USER_DIR, "assistant.json")
@@ -61,7 +62,7 @@ class Search:
         lg = self.last_good
         nxt = self.start_mhz if lg is None else lg + self.step_mhz
         if nxt > self.max_mhz:
-            self.finish(f"Se llegó al máximo permitido ({self.max_mhz} MHz) sin fallos.")
+            self.finish(es("Se llegó al máximo permitido ({max_mhz} MHz) sin fallos.", max_mhz=self.max_mhz))
             return None
         return nxt
 
@@ -74,8 +75,9 @@ class Search:
         self.pending = None
         if not ok:
             lg = self.last_good
-            self.finish(f"Falló a {mhz} MHz ({detail})." + (f" Último estable: {lg} MHz." if lg else
-                        " Ni la frecuencia inicial fue estable: baja la frecuencia inicial."))
+            self.finish(es("Falló a {mhz} MHz ({detail}). Último estable: {last} MHz.", mhz=mhz, detail=detail, last=lg)
+                        if lg else es("Falló a {mhz} MHz ({detail}). Ni la frecuencia inicial fue estable: baja la "
+                                      "frecuencia inicial.", mhz=mhz, detail=detail))
         self.save()
 
     def finish(self, reason: str) -> None:
@@ -109,7 +111,7 @@ class Search:
             return None
         if s.pending is not None and not s.done:
             # Había una prueba en curso cuando se cerró la sesión: casi seguro un cuelgue o reinicio
-            s.record(s.pending, False, "el equipo se colgó o se reinició durante la prueba")
+            s.record(s.pending, False, es("el equipo se colgó o se reinició durante la prueba"))
         return s
 
     @staticmethod
@@ -145,20 +147,21 @@ def default_start(boost_mhz: int | None, hw_max_mhz: int | None) -> int:
 
 
 BIOS_STEPS_GENERIC = [
-    ("Actualiza la BIOS", "Usa la última versión (AGESA) de tu placa."),
-    ("Carga los valores por defecto", "Parte de una configuración limpia."),
-    ("LLC del Vcore", "Load-Line Calibration del núcleo en el 2.º o 3.º nivel más fuerte, nunca el máximo."),
-    ("LLC del SoC", "Igual para el SoC: 2.º o 3.º nivel más fuerte."),
-    ("Perfil XMP / DOCP", "Activa el perfil de tu RAM."),
-    ("PBO desactivado", "«Disabled» de verdad, no «Auto»."),
+    (tk("Actualiza la BIOS"), tk("Usa la última versión (AGESA) de tu placa.")),
+    (tk("Carga los valores por defecto"), tk("Parte de una configuración limpia.")),
+    (tk("LLC del Vcore"), tk("Load-Line Calibration del núcleo en el 2.º o 3.º nivel más fuerte, nunca el máximo.")),
+    (tk("LLC del SoC"), tk("Igual para el SoC: 2.º o 3.º nivel más fuerte.")),
+    (tk("Perfil XMP / DOCP"), tk("Activa el perfil de tu RAM.")),
+    (tk("PBO desactivado"), tk("«Disabled» de verdad, no «Auto».")),
 ]
 BIOS_STEPS_MSI = [
-    ("Actualiza la BIOS", "Usa la última versión de tu placa en msi.com (en B350, la que da soporte a Ryzen 5000)."),
-    ("Carga los valores por defecto", "F6 en Click BIOS 5, guarda y reinicia."),
+    (tk("Actualiza la BIOS"), tk("Usa la última versión de tu placa en msi.com (en B350, la que da soporte a Ryzen "
+                                 "5000).")),
+    (tk("Carga los valores por defecto"), tk("F6 en Click BIOS 5, guarda y reinicia.")),
     ("CPU LoadLine Calibration Control",
-     "OC › DigitALL Power: en MSI normalmente el Mode 1 es el más fuerte; usa Mode 2 o 3."),
-    ("CPU NB/SoC LoadLine Calibration Control", "En el mismo menú: Mode 2 o 3."),
-    ("A-XMP", "Actívalo en la pantalla principal o en OC › DRAM Setting."),
-    ("Precision Boost Overdrive = Disabled", "OC › Advanced CPU Configuration (o AMD Overclocking): «Disabled», "
-                                             "no «Auto»."),
+     tk("OC › DigitALL Power: en MSI normalmente el Mode 1 es el más fuerte; usa Mode 2 o 3.")),
+    ("CPU NB/SoC LoadLine Calibration Control", tk("En el mismo menú: Mode 2 o 3.")),
+    ("A-XMP", tk("Actívalo en la pantalla principal o en OC › DRAM Setting.")),
+    ("Precision Boost Overdrive = Disabled", tk("OC › Advanced CPU Configuration (o AMD Overclocking): «Disabled», "
+                                             "no «Auto».")),
 ]

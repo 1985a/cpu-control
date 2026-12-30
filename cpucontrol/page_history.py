@@ -12,6 +12,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gtk
 
 from .common import badge, fmt, lbl, page_box, page_header, panel, scrolled
+from .i18n import tk, tr
 from .widgets import ACCENT, BLUE, ORANGE, PINK, VIOLET, LineChart
 
 if TYPE_CHECKING:
@@ -35,9 +36,11 @@ class History:
 
 
 class HistoryPage(Gtk.Box):
-    SERIES: ClassVar = [("temp", "Temperatura", ORANGE, "°C", 100), ("power", "Potencia", PINK, "W", None),
-              ("freq", "Reloj efectivo promedio", ACCENT, "MHz", None), ("usage", "Uso total", ACCENT, "%", 100),
-              ("vcore", "Voltaje del núcleo", VIOLET, "V", 1.6), ("curr", "Corriente del núcleo", BLUE, "A", None)]
+    SERIES: ClassVar = [("temp", tk("Temperatura"), ORANGE, "°C", 100), ("power", tk("Potencia"), PINK, "W", None),
+              ("freq", tk("Reloj efectivo promedio"), ACCENT, "MHz", None), ("usage", tk(
+                      "Uso total"), ACCENT, "%", 100),
+              ("vcore", tk("Voltaje del núcleo"), VIOLET, "V", 1.6), ("curr", tk(
+                      "Corriente del núcleo"), BLUE, "A", None)]
     # icono e insignia de cada serie (solo aspecto)
     LOOK: ClassVar = {"temp": ("cpuc-temp-symbolic", "orange"), "power": ("cpuc-power-symbolic", "pink"),
                       "freq": ("cpuc-speed-symbolic", "accent"), "usage": ("cpuc-usage-symbolic", "accent"),
@@ -50,7 +53,7 @@ class HistoryPage(Gtk.Box):
         root = page_box()
         self.append(scrolled(root))
         bar = Gtk.Box(spacing=10)
-        bar.append(page_header("Historial", "Gráficas en vivo del procesador", "cpuc-history-symbolic"))
+        bar.append(page_header(tr("Historial"), tr("Gráficas en vivo del procesador"), "cpuc-history-symbolic"))
         seg = Gtk.Box(css_classes=["linked"], valign=Gtk.Align.CENTER)
         first = None
         for text, secs in (("1 min", 60), ("5 min", 300), ("30 min", 1800)):
@@ -60,7 +63,7 @@ class HistoryPage(Gtk.Box):
             seg.append(b)
         bar.append(seg)
         self.rec = Gtk.ToggleButton(valign=Gtk.Align.CENTER)
-        self.rec.set_child(Adw.ButtonContent(icon_name="cpuc-record-symbolic", label="Grabar CSV"))
+        self.rec.set_child(Adw.ButtonContent(icon_name="cpuc-record-symbolic", label=tr("Grabar CSV")))
         self.rec.connect("toggled", lambda b: win.toggle_csv(b.get_active()))
         bar.append(self.rec)
         root.append(bar)
@@ -71,7 +74,7 @@ class HistoryPage(Gtk.Box):
             head = Gtk.Box(spacing=10)
             icon_name, kind = self.LOOK[k]
             head.append(badge(icon_name, kind, 14, ["small-badge"]))
-            head.append(lbl(title, ["section-title"], hexpand=True, valign=Gtk.Align.CENTER))
+            head.append(lbl(tr(title), ["section-title"], hexpand=True, valign=Gtk.Align.CENTER))
             val = lbl("—", ["mono"], valign=Gtk.Align.CENTER)
             head.append(val)
             card.append(head)
@@ -93,7 +96,7 @@ class HistoryPage(Gtk.Box):
 
         def cur(pair, fallback):
             return pair[1] if pair and pair[1] else fallback
-        limits = {"temp": (cur(x and x.thm, stock.get("tctl")), "límite"),
+        limits = {"temp": (cur(x and x.thm, stock.get("tctl")), tr("límite")),
                   "power": (cur(x and x.ppt, stock.get("ppt")), "PPT"),
                   "curr": (cur(x and x.tdc, stock.get("tdc")), "TDC")}
         for k, (ch, val, unit) in self.charts.items():
@@ -101,4 +104,4 @@ class HistoryPage(Gtk.Box):
             lim, ll = limits.get(k, (None, ""))
             ch.set_data(pts, now, self.window_s, lim, ll)
             d = 3 if k == "vcore" else (1 if k == "power" else 0)
-            val.set_label(fmt(pts[-1][1], f" {unit}", d) if pts else "sin datos")
+            val.set_label(fmt(pts[-1][1], f" {unit}", d) if pts else tr("sin datos"))

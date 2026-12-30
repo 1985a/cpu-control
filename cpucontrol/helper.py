@@ -22,6 +22,7 @@ import time
 from typing import NoReturn
 
 from . import fans
+from .i18n import es
 from .paths import (BOOT_FILE, ETC_DIR, FANS_BOOT_FILE, FANS_SESSION_FILE, FANS_TEST_FILE, SESSION_FILE, SETTINGS_FILE,
                     STATUS_FILE, TELEMETRY_FILE, load_json)
 from .profile import Profile, ValidationError, validate
@@ -62,7 +63,7 @@ def _ensure_running() -> dict:
         st = _status()
         if st and _systemctl("is-active", "--quiet", SERVICE) == 0:
             return st
-    _die("El servicio cpu-control no arrancó. Revisa: journalctl -u cpu-control")
+    _die(es("El servicio cpu-control no arrancó. Revisa: journalctl -u cpu-control"))
 
 
 def _write(path: str, data) -> None:
@@ -86,13 +87,13 @@ def _reload_and_wait(t0: float) -> dict:
         st = _status()
         if st.get("active", {}).get("time", 0) >= t0:
             return st
-    _die("El servicio no respondió a tiempo. Revisa: journalctl -u cpu-control")
+    _die(es("El servicio no respondió a tiempo. Revisa: journalctl -u cpu-control"))
 
 
 def _read_input() -> bytes:
     raw = sys.stdin.buffer.read(MAX_INPUT + 1)
     if len(raw) > MAX_INPUT:
-        _die("Entrada demasiado grande")
+        _die(es("Entrada demasiado grande"))
     return raw
 
 
@@ -105,7 +106,7 @@ def cmd_apply() -> None:
         if not isinstance(boot, bool):
             raise TypeError
     except (ValueError, KeyError, TypeError, AttributeError, OverflowError, RecursionError):
-        _die("JSON inválido")
+        _die(es("JSON inválido"))
     st = _ensure_running()
     try:
         prof = validate(prof, st.get("limits", {}))
@@ -139,7 +140,7 @@ def _wait_fans(saved: float | None) -> dict:
         report = load_json(TELEMETRY_FILE, {}).get("fans") or {}
         if "saved" in report and report["saved"] == saved:
             return report
-    _die("El servicio no respondió a tiempo. Revisa: journalctl -u cpu-control")
+    _die(es("El servicio no respondió a tiempo. Revisa: journalctl -u cpu-control"))
 
 
 def cmd_fans() -> None:
@@ -152,7 +153,7 @@ def cmd_fans() -> None:
     except ValidationError as e:
         _die(str(e))
     except (ValueError, KeyError, TypeError, AttributeError, OverflowError, RecursionError):
-        _die("JSON inválido")
+        _die(es("JSON inválido"))
     if not config:
         cmd_fans_reset()
     _ensure_running()
@@ -178,7 +179,7 @@ def cmd_fans_reset() -> NoReturn:
 def cmd_fans_test(start: bool) -> None:
     """La prueba la hace el servicio y dura minutos: aquí solo se espera a que empiece o pare."""
     if start and not fans.channels():
-        _die("No hay ventiladores controlables")
+        _die(es("No hay ventiladores controlables"))
     _ensure_running()
     t0 = time.time()
     _write(FANS_TEST_FILE, {"saved": t0} if start else {"stop": True})
@@ -187,7 +188,7 @@ def cmd_fans_test(start: bool) -> None:
         test = (load_json(TELEMETRY_FILE, {}).get("fans") or {}).get("test") or {}
         if (test.get("id") == t0) if start else test.get("done", True):
             _out({"ok": True})
-    _die("Ya hay una detección en marcha o el servicio no respondió")
+    _die(es("Ya hay una detección en marcha o el servicio no respondió"))
 
 
 def cmd_experimental(on: bool) -> None:
@@ -213,10 +214,10 @@ def cmd_start() -> None:
 def main(argv=None) -> None:
     argv = sys.argv[1:] if argv is None else argv
     if os.geteuid() != 0:
-        _die("Debe ejecutarse como root (vía pkexec)")
+        _die(es("Debe ejecutarse como root (vía pkexec)"))
     os.umask(0o022)   # pkexec hereda la del usuario y la interfaz debe poder leer los archivos
     if not argv:
-        _die("Falta el comando")
+        _die(es("Falta el comando"))
     cmd = argv[0]
     if cmd == "apply":
         cmd_apply()
@@ -233,7 +234,7 @@ def main(argv=None) -> None:
     elif cmd == "start":
         cmd_start()
     else:
-        _die("Comando desconocido")
+        _die(es("Comando desconocido"))
 
 
 if __name__ == "__main__":

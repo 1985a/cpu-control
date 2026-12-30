@@ -1,11 +1,13 @@
 [Desktop Entry]
 Type=Application
 Name=CPU Control
-GenericName=Control de procesador Ryzen
-Comment=Monitor por núcleo, PBO, Curve Optimizer y frecuencia para AMD Ryzen
+GenericName=Ryzen processor control
+GenericName[es]=Control de procesador Ryzen
+Comment=Per-core monitor, PBO, Curve Optimizer and frequency for AMD Ryzen
+Comment[es]=Monitor por núcleo, PBO, Curve Optimizer y frecuencia para AMD Ryzen
 Exec=cpu-control
 Icon=org.cpucontrol.CpuControl
 Terminal=false
 Categories=System;Monitor;Settings;GTK;
-Keywords=ryzen;amd;cpu;pbo;curve;optimizer;overclock;undervolt;temperatura;
+Keywords=ryzen;amd;cpu;pbo;curve;optimizer;overclock;undervolt;temperature;temperatura;
 StartupNotify=true

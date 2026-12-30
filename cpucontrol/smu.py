@@ -14,16 +14,17 @@ import threading
 from dataclasses import dataclass
 
 from . import cpudb, pmtables
+from .i18n import es, tk
 from .paths import SMU_DIR, P, exists, read, read_bytes
 
 OK = 0x01
 IO_ERROR = 0x100   # propio de la app: el módulo devolvió un error al leer o escribir
 STATUS_TEXT = {
-    0x00: "esperando", 0x01: "OK", 0xFF: "falló", 0xFE: "comando desconocido",
-    0xFD: "rechazado (requisito no cumplido)", 0xFC: "rechazado (ocupado)", 0xFB: "tiempo agotado",
-    0xFA: "argumento inválido", 0xF9: "plataforma no soportada", 0xF8: "búfer insuficiente",
-    0xF7: "error de mapeo de memoria", 0xF6: "error PCI",
-    IO_ERROR: "error de acceso a ryzen_smu",
+    0x00: tk("esperando"), 0x01: "OK", 0xFF: tk("falló"), 0xFE: tk("comando desconocido"),
+    0xFD: tk("rechazado (requisito no cumplido)"), 0xFC: tk("rechazado (ocupado)"), 0xFB: tk("tiempo agotado"),
+    0xFA: tk("argumento inválido"), 0xF9: tk("plataforma no soportada"), 0xF8: tk("búfer insuficiente"),
+    0xF7: tk("error de mapeo de memoria"), 0xF6: tk("error PCI"),
+    IO_ERROR: tk("error de acceso a ryzen_smu"),
 }
 MAILBOX_FILE = {"rsmu": "rsmu_cmd", "mp1": "mp1_smu_cmd"}
 
@@ -43,13 +44,13 @@ class Result:
 
     @property
     def text(self) -> str:
-        return STATUS_TEXT.get(self.status, f"código 0x{self.status:02X}")
+        return STATUS_TEXT.get(self.status, es("código 0x{status}", status=f"{self.status:02X}"))
 
 
 class Smu:
     def __init__(self):
         if not exists(SMU_DIR):
-            raise SmuError("ryzen_smu no está cargado")
+            raise SmuError(es("ryzen_smu no está cargado"))
         self.lock = threading.Lock()
         self.version = read(f"{SMU_DIR}/version")
         self.drv_version = read(f"{SMU_DIR}/drv_version")
@@ -160,32 +161,33 @@ def build_core_map(smu: Smu | None, fuses_key: str | None, n_cores: int, groups:
         return CoreMap(slots, False, note, slots_ccd, spc)
 
     if smu is None:
-        return fallback("Sin ryzen_smu: no se pueden leer los fusibles de núcleos")
+        return fallback(es("Sin ryzen_smu: no se pueden leer los fusibles de núcleos"))
     if fz is None:
-        return fallback("Este procesador no tiene mapa de fusibles conocido")
+        return fallback(es("Este procesador no tiene mapa de fusibles conocido"))
 
     ccds = [0]
     if fz.ccd_fuse1:
         present, down = smu.smn_read(fz.ccd_fuse1), smu.smn_read(fz.ccd_fuse2)
         if present is None or down is None or present == 0xFFFFFFFF:
-            return fallback("No se pudo leer el fusible de CCD")
+            return fallback(es("No se pudo leer el fusible de CCD"))
         dis = _bits(present, 31, 30) | (_bits(down, 5, 0) << 2)
         en = (~dis & 0xFF) if fz.ccd_from_down else (_bits(present, 23, 22) & ~dis)
         ccds = [i for i in range(8) if en & (1 << i)]
         if len(ccds) != len(groups) // fz.ccx_per_ccd and len(ccds) != len(groups):
-            return fallback(f"Los fusibles indican {len(ccds)} CCD y el sistema {len(groups)} grupos de L3")
+            return fallback(es("Los fusibles indican {n} CCD y el sistema {n2} grupos de L3", n=len(ccds),
+                               n2=len(groups)))
     slots = []
     for phys in ccds:
         val = smu.smn_read(fz.core_fuse + fz.ccd_stride * phys)
         if val is None or val == 0xFFFFFFFF:
-            return fallback(f"No se pudo leer el fusible de núcleos del CCD{phys}")
+            return fallback(es("No se pudo leer el fusible de núcleos del CCD{phys}", phys=phys))
         disabled = (val >> fz.core_shift) & ((1 << slots_ccd) - 1)
         for s in range(slots_ccd):
             if not disabled & (1 << s):
                 slots.append((phys, s // spc, s % spc))
     if len(slots) != n_cores:
-        return fallback(f"Los fusibles indican {len(slots)} núcleos y el sistema {n_cores}")
-    return CoreMap(slots, True, "Mapa leído de los fusibles del procesador", slots_ccd, spc)
+        return fallback(es("Los fusibles indican {n} núcleos y el sistema {n_cores}", n=len(slots), n_cores=n_cores))
+    return CoreMap(slots, True, es("Mapa leído de los fusibles del procesador"), slots_ccd, spc)
 
 
 # --- Tabla PM --------------------------------------------------------------

@@ -1,11 +1,19 @@
 """Piezas de presentación que comparten las páginas (no guardan estado del procesador)."""
 from __future__ import annotations
 
+from collections.abc import Callable, Sequence
+from typing import TYPE_CHECKING
+
 import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gtk, Pango
+
+from .i18n import tr
+
+if TYPE_CHECKING:
+    from .changes import Change
 
 ICONS = {"ok": "cpuc-ok-symbolic", "warn": "cpuc-warn-symbolic", "error": "cpuc-fail-symbolic",
          "info": "cpuc-info-symbolic"}
@@ -190,3 +198,47 @@ def field_row(icon_name: str, text: str, *widgets: Gtk.Widget) -> Gtk.Box:
     for w in widgets:
         row.append(w)
     return row
+
+
+def _change_row(change: Change) -> Gtk.Box:
+    row = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, css_classes=["change-row"])
+    row.append(lbl(change.label, ["dim", "small"], wrap=True))
+    values = Gtk.Box(spacing=8)
+    values.append(lbl(change.old, ["mono"], wrap=True))
+    values.append(lbl("→", ["dim"]))
+    values.append(lbl(change.new, ["mono", "change-new"], wrap=True))
+    row.append(values)
+    if change.note:
+        note = Gtk.Box(spacing=6)
+        note.append(icon("cpuc-warn-symbolic", 12, ["tone-orange"]))
+        note.append(lbl(change.note, ["small", "tone-orange"], wrap=True))
+        row.append(note)
+    return row
+
+
+def confirm_changes(win: Gtk.Widget, changes: list[Change], on_apply: Callable[[], None],
+                    on_discard: Callable[[], None], warnings: Sequence[str] = ()) -> Adw.AlertDialog:
+    """Enseña cómo estaba y cómo quedará cada opción antes de aplicar."""
+    intro = [tr("Esto es lo que va a cambiar. Si algo se movió sin querer, cancela y corrígelo, o descarta los "
+                "cambios.")] if changes else []
+    heading = (tr("¿Aplicar estos {n} cambios?", n=len(changes)) if len(changes) > 1 else
+               tr("¿Aplicar este cambio?") if changes else tr("¿Aplicar estos ajustes?"))
+    dialog = Adw.AlertDialog(heading=heading, prefer_wide_layout=True, body="\n\n".join([*intro, *warnings]))
+    if changes:
+        rows = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        for change in changes:
+            rows.append(_change_row(change))
+        dialog.set_extra_child(Gtk.ScrolledWindow(child=rows, hscrollbar_policy=Gtk.PolicyType.NEVER,
+                                                  propagate_natural_height=True, max_content_height=300))
+        dialog.set_content_width(560)
+    dialog.add_response("cancel", tr("Cancelar"))
+    if changes:
+        dialog.add_response("discard", tr("Descartar cambios"))
+    dialog.add_response("apply", tr("Aplicar"))
+    dialog.set_response_appearance("apply", Adw.ResponseAppearance.DESTRUCTIVE if warnings else
+                                   Adw.ResponseAppearance.SUGGESTED)
+    dialog.set_close_response("cancel")
+    actions = {"apply": on_apply, "discard": on_discard}
+    dialog.connect("response", lambda _d, answer: answer in actions and actions[answer]())
+    dialog.present(win)
+    return dialog

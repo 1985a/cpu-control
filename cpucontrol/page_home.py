@@ -14,6 +14,7 @@ from gi.repository import Adw, GLib, Gtk, Pango
 from . import APP_ID, system
 from .common import (badge, clear, fmt, icon, icon_pill, lbl, page_box, panel, scrolled, section_title, set_badge,
                      temp_level)
+from .i18n import tr
 from .sensors import Sample
 from .widgets import ACCENT, rgb
 
@@ -101,24 +102,25 @@ class CoreCard(Gtk.Box):
         self.set_size_request(130, -1)
         top = Gtk.Box(spacing=6)
         top.append(icon("cpuc-chip-symbolic", 13, ["tone-accent" if best else "key-icon"]))
-        top.append(lbl(f"Núcleo {core.index}", ["core-name"], hexpand=True))
+        top.append(lbl(tr("Núcleo {index}", index=core.index), ["core-name"], hexpand=True))
         if core.rank:
             if best:
                 star = icon("cpuc-star-symbolic", 14, ["tone-accent"])
-                star.set_tooltip_text("Mejor núcleo según CPPC")
+                star.set_tooltip_text(tr("Mejor núcleo según CPPC"))
                 top.append(star)
             else:
                 rk = lbl(f"#{core.rank}", ["dim", "small", "mono"])
-                rk.set_tooltip_text("Posición en el ranking de núcleos preferidos (CPPC)")
+                rk.set_tooltip_text(tr("Posición en el ranking de núcleos preferidos (CPPC)"))
                 top.append(rk)
         self.append(top)
         self.freq = lbl("—", ["core-freq"])
         self.append(self.freq)
         self.bars = ThreadBars(len(core.threads))
-        self.bars.update_property([Gtk.AccessibleProperty.LABEL], [f"Uso de los hilos del núcleo {core.index}"])
+        self.bars.update_property([Gtk.AccessibleProperty.LABEL], [tr("Uso de los hilos del núcleo {index}",
+                                                                      index=core.index)])
         self.append(self.bars)
         row = Gtk.Box()
-        self.threads = lbl("Hilos " + ", ".join(map(str, core.threads)), ["dim", "small", "mono"], hexpand=True)
+        self.threads = lbl(tr("Hilos ") + ", ".join(map(str, core.threads)), ["dim", "small", "mono"], hexpand=True)
         row.append(self.threads)
         self.power = lbl("", ["dim", "small", "mono"])
         row.append(self.power)
@@ -154,7 +156,7 @@ class HomePage(Gtk.Box):
         root.append(self._build_tiles())
         root.append(self._build_cores())
         bottom = Gtk.Box(spacing=16, homogeneous=True)
-        self.info = panel("Procesador", spacing=2, icon_name="cpuc-chip-symbolic")
+        self.info = panel(tr("Procesador"), spacing=2, icon_name="cpuc-chip-symbolic")
         self.info_rows = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         self.info.append(self.info_rows)
         bottom.append(self.info)
@@ -184,11 +186,11 @@ class HomePage(Gtk.Box):
 
     def _build_tiles(self) -> Gtk.Grid:
         tiles = Gtk.Grid(column_spacing=12, column_homogeneous=True)
-        self.t_temp = Tile("Temperatura", "orange", "cpuc-temp-symbolic")
-        self.t_clock = Tile("Reloj efectivo", "", "cpuc-speed-symbolic")
-        self.t_power = Tile("Potencia", "pink", "cpuc-power-symbolic")
-        self.t_curr = Tile("Corriente", "blue", "cpuc-current-symbolic")
-        self.t_volt = Tile("Voltaje del núcleo", "violet", "cpuc-volt-symbolic")
+        self.t_temp = Tile(tr("Temperatura"), "orange", "cpuc-temp-symbolic")
+        self.t_clock = Tile(tr("Reloj efectivo"), "", "cpuc-speed-symbolic")
+        self.t_power = Tile(tr("Potencia"), "pink", "cpuc-power-symbolic")
+        self.t_curr = Tile(tr("Corriente"), "blue", "cpuc-current-symbolic")
+        self.t_volt = Tile(tr("Voltaje del núcleo"), "violet", "cpuc-volt-symbolic")
         for i, t in enumerate((self.t_temp, self.t_clock, self.t_power, self.t_curr, self.t_volt)):
             tiles.attach(t, i, 0, 1, 1)
         return tiles
@@ -196,7 +198,7 @@ class HomePage(Gtk.Box):
     def _build_cores(self) -> Gtk.Box:
         cores = panel(None, spacing=10)
         head = Gtk.Box(spacing=10)
-        title = section_title("Núcleos", "cpuc-cores-symbolic")
+        title = section_title(tr("Núcleos"), "cpuc-cores-symbolic")
         title.set_hexpand(True)
         head.append(title)
         self.legend = lbl("", ["dim", "small"])
@@ -207,7 +209,7 @@ class HomePage(Gtk.Box):
         return cores
 
     def _build_memory(self) -> Gtk.Box:
-        mem = panel("Memoria y fabric", spacing=2, icon_name="cpuc-memory-symbolic")
+        mem = panel(tr("Memoria y fabric"), spacing=2, icon_name="cpuc-memory-symbolic")
         self.mem_rows = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         mem.append(self.mem_rows)
         mem.append(Gtk.Box(vexpand=True))
@@ -234,7 +236,7 @@ class HomePage(Gtk.Box):
         self.kicker.set_label(f"AMD · {p.generation.upper()}" if p else "AMD RYZEN")
         self.title.set_label(si.model_name)
         clear(self.pills)
-        pills = [("cpuc-cores-symbolic", f"{len(si.cores)} núcleos · {si.threads} hilos", "")]
+        pills = [("cpuc-cores-symbolic", tr("{n} núcleos · {threads} hilos", n=len(si.cores), threads=si.threads), "")]
         if p:
             pills += [("cpuc-chip-symbolic", p.codename, ""), ("cpuc-link-symbolic", p.socket, "blue")]
         if f.driver:
@@ -297,23 +299,23 @@ class HomePage(Gtk.Box):
                 fb.append(card)
                 self.cards[idx] = card
             self.cores_box.append(fb)
-        self.legend.set_label("★ mejor núcleo (CPPC) · #n posición en el ranking" if best else
-                              "Ranking de núcleos no disponible (activa CPPC en la BIOS)")
+        self.legend.set_label(tr("★ mejor núcleo (CPPC) · #n posición en el ranking") if best else
+                              tr("Ranking de núcleos no disponible (activa CPPC en la BIOS)"))
         self._rows(self.info_rows, self._spec_rows(si))
 
     @staticmethod
     def _spec_rows(si: system.SystemInfo) -> list[tuple[str, str]]:
         p, f = si.platform, si.cpufreq
-        return [("Código", f"{p.codename} · {p.generation}" if p else "—"),
-                ("Socket · proceso", f"{p.socket} · {p.process}" if p else "—"),
-                ("Núcleos / hilos", f"{len(si.cores)} / {si.threads}"),
-                ("Caché L1 / L2 / L3", f"{fmt(si.l1d_kb, ' KB')} · {fmt((si.l2_kb or 0) / 1024, ' MB', 1)} · "
+        return [(tr("Código"), f"{p.codename} · {p.generation}" if p else "—"),
+                (tr("Socket · proceso"), f"{p.socket} · {p.process}" if p else "—"),
+                (tr("Núcleos / hilos"), f"{len(si.cores)} / {si.threads}"),
+                (tr("Caché L1 / L2 / L3"), f"{fmt(si.l1d_kb, ' KB')} · {fmt((si.l2_kb or 0) / 1024, ' MB', 1)} · "
                                        f"{fmt(si.l3_mb, ' MB')}"),
-                ("Frecuencia mín. / máx.", f"{fmt((f.hw_min_khz or 0) // 1000, ' MHz')} / "
+                (tr("Frecuencia mín. / máx."), f"{fmt((f.hw_min_khz or 0) // 1000, ' MHz')} / "
                                            f"{fmt((f.hw_max_khz or 0) // 1000, ' MHz')}" if f.hw_max_khz else "—"),
-                ("Familia · modelo · stepping", f"{si.family:#x} · {si.model:#x} · {si.stepping}"),
-                ("Microcódigo", si.microcode),
-                ("Driver de frecuencia", f"{f.driver or '—'}" + (f" ({f.pstate_status})" if f.pstate_status else ""))]
+                (tr("Familia · modelo · stepping"), f"{si.family:#x} · {si.model:#x} · {si.stepping}"),
+                (tr("Microcódigo"), si.microcode),
+                (tr("Driver de frecuencia"), (f.driver or "—") + (f" ({f.pstate_status})" if f.pstate_status else ""))]
 
     def update(self, x: Sample):
         self._update_tiles(x, self.win.si, self.win.status.get("stock", {}))
@@ -325,46 +327,48 @@ class HomePage(Gtk.Box):
 
     def _update_tiles(self, x: Sample, si: system.SystemInfo, stock: dict) -> None:
         tmax = (x.thm[1] if x.thm and x.thm[1] else None) or stock.get("tctl") or 95
-        miss_temp = None if x.temp is not None else "Falta k10temp o zenpower"
-        self.t_temp.set(fmt(x.temp, " °C"), (x.temp or 0) / tmax, f"Límite {tmax:.0f} °C" +
+        miss_temp = None if x.temp is not None else tr("Falta k10temp o zenpower")
+        self.t_temp.set(fmt(x.temp, " °C"), (x.temp or 0) / tmax, tr("Límite {tmax} °C", tmax=f"{tmax:.0f}") +
                         (f" · CCD {', '.join(f'{t:.0f}' for t in x.tccd)}" if x.tccd else ""), miss_temp)
         self.t_temp.set_level(temp_level(x.temp, tmax))
         hwmax = (si.cpufreq.hw_max_khz or 0) / 1000 or None
         self.t_clock.set(f"{x.freq_avg / 1000:.2f} GHz" if x.freq_avg else "—",
                          (x.freq_avg or 0) / hwmax if hwmax else None,
-                         f"Pico {x.freq_max / 1000:.2f} GHz · {x.sources.get('freq')}" if x.freq_max else "")
+                         tr("Pico {freq_max} GHz · {freq}", freq_max=f"{x.freq_max / 1000:.2f}",
+                            freq=x.sources.get('freq')) if x.freq_max else "")
         pw = x.power
         ppt_lim = x.ppt[1] if x.ppt and x.ppt[1] else stock.get("ppt")
         self.t_power.set(fmt(pw, " W", 1), (pw or 0) / ppt_lim if ppt_lim else None,
                          (f"PPT {ppt_lim:.0f} W · " if ppt_lim else "") + (x.sources.get("power") or ""),
-                         None if pw is not None else "Activa el servicio o instala zenpower3")
+                         None if pw is not None else tr("Activa el servicio o instala zenpower3"))
         if x.tdc and x.tdc[0] is not None:
             edc = f" · EDC {x.edc[0]:.0f}/{x.edc[1]:.0f} A" if x.edc and x.edc[0] is not None else ""
             self.t_curr.set(f"{x.tdc[0]:.0f} A", x.tdc[0] / x.tdc[1] if x.tdc[1] else None,
                             f"TDC {x.tdc[1]:.0f} A{edc}")
         else:
             self.t_curr.set(fmt(x.icore, " A", 1), (x.icore or 0) / 100 if x.icore else None,
-                            "SVI2 núcleo" + (f" · SoC {x.isoc:.1f} A" if x.isoc else ""),
-                            None if x.icore is not None else "Necesita zenpower3 o ryzen_smu")
+                            tr("SVI2 núcleo") + (f" · SoC {x.isoc:.1f} A" if x.isoc else ""),
+                            None if x.icore is not None else tr("Necesita zenpower3 o ryzen_smu"))
         self.t_volt.set(fmt(x.vcore, " V", 3), (x.vcore or 0) / 1.5 if x.vcore else None,
-                        f"SoC {x.vsoc:.3f} V" if x.vsoc else "", None if x.vcore else "Necesita zenpower3 o ryzen_smu")
+                        f"SoC {x.vsoc:.3f} V" if x.vsoc else "", None if x.vcore else tr(
+                                "Necesita zenpower3 o ryzen_smu"))
 
     def _update_memory(self, x: Sample) -> None:
         if x.mclk:
             ratio = "1:1" if x.fclk and abs(x.fclk - x.mclk) < 5 else (f"FCLK {x.fclk:.0f} ≠ MCLK" if x.fclk else "—")
-            rows = [("Memoria", f"DDR · {x.mclk * 2:.0f} MT/s"), ("FCLK", fmt(x.fclk, " MHz")),
-                    ("UCLK", fmt(x.uclk, " MHz")), ("MCLK", fmt(x.mclk, " MHz")), ("Relación", ratio)]
+            rows = [(tr("Memoria"), f"DDR · {x.mclk * 2:.0f} MT/s"), ("FCLK", fmt(x.fclk, " MHz")),
+                    ("UCLK", fmt(x.uclk, " MHz")), ("MCLK", fmt(x.mclk, " MHz")), (tr("Relación"), ratio)]
         else:
-            rows = [("Relojes de memoria", "necesitan ryzen_smu y una tabla PM conocida")]
+            rows = [(tr("Relojes de memoria"), tr("necesitan ryzen_smu y una tabla PM conocida"))]
         self._rows(self.mem_rows, rows)
 
     def _update_limiter(self, x: Sample) -> None:
         lim_txt = x.limiter()
         if lim_txt:
             self._set_limiter("warn", "cpuc-warn-symbolic",
-                              f"Limitado por: <b>{GLib.markup_escape_text(lim_txt)}</b>")
+                              tr("Limitado por: <b>{limit}</b>", limit=GLib.markup_escape_text(tr(lim_txt))))
         elif x.ppt:
-            self._set_limiter("ok", "cpuc-ok-symbolic", "Limitado por: <b>nada</b> — rinde dentro de sus límites")
+            self._set_limiter("ok", "cpuc-ok-symbolic", tr("Limitado por: <b>nada</b> — rinde dentro de sus límites"))
         else:
             self._set_limiter("idle", "cpuc-info-symbolic",
-                              "<span foreground='#9aa4b2'>Sin datos de límites (necesita tabla PM)</span>")
+                              f"<span foreground='#9aa4b2'>{tr('Sin datos de límites (necesita tabla PM)')}</span>")

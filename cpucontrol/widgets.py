@@ -11,6 +11,7 @@ gi.require_version("PangoCairo", "1.0")
 from gi.repository import Gdk, Gtk, Pango, PangoCairo
 
 from .fans import FLOOR, T_MAX, T_MIN
+from .i18n import tr
 
 
 def rgb(hexstr: str, a: float = 1.0) -> tuple[float, float, float, float]:
@@ -113,7 +114,7 @@ class LineChart(Gtk.DrawingArea):
 
         pts = [xy(t, v) for t, v in self.points if t >= self.now - self.window - 2]
         if len(pts) < 2:
-            draw_text(cr, left + pw / 2, top + ph / 2, "Recolectando datos…", align="center")
+            draw_text(cr, left + pw / 2, top + ph / 2, tr("Recolectando datos…"), align="center")
             return
         cr.save()
         cr.rectangle(left, top, pw, ph)
@@ -162,8 +163,8 @@ class FanCurveEditor(Gtk.DrawingArea):
         self.fan_min = FLOOR
         self.on_change = on_change
         self.set_draw_func(self._draw)
-        self.set_tooltip_text("Arrastra los puntos · doble clic agrega uno · clic derecho lo quita")
-        self.update_property([Gtk.AccessibleProperty.LABEL], ["Editor de curva del ventilador"])
+        self.set_tooltip_text(tr("Arrastra los puntos · doble clic agrega uno · clic derecho lo quita"))
+        self.update_property([Gtk.AccessibleProperty.LABEL], [tr("Editor de curva del ventilador")])
 
         drag = Gtk.GestureDrag()
         drag.connect("drag-begin", self._drag_begin)
@@ -314,7 +315,7 @@ class FanCurveEditor(Gtk.DrawingArea):
         cr.set_source_rgba(*rgb(VIOLET, 0.08))
         cr.rectangle(left, y, pw, top + ph - y)
         cr.fill()
-        draw_text(cr, left + pw - 4, y - 8, f"mínimo seguro {self.fan_min}%", align="right",
+        draw_text(cr, left + pw - 4, y - 8, tr("mínimo seguro {fan_min}%", fan_min=self.fan_min), align="right",
                   color=rgb(VIOLET, 0.8))
 
     def _draw_current_temp(self, cr):

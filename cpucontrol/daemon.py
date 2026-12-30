@@ -19,6 +19,7 @@ import time
 
 from . import __version__, cpudb, cpufreq, pmtables, presets, system
 from .fans import FanManager
+from .i18n import es
 from .paths import (BOOT_FILE, RUN_DIR, SESSION_FILE, SETTINGS_FILE, STATUS_FILE, STOCK_FILE, TELEMETRY_FILE,
                     TOUCHED_FILE, glob, load_json as _load, read, read_int, save_json as _save)
 from .profile import Profile, validate
@@ -162,13 +163,13 @@ class Daemon:
         if not (self.smu_ok and p and p.co_range):
             return "n/a", None
         if not p.co_get_rsmu:
-            return "sin comando de lectura", None
+            return es("sin comando de lectura"), None
         values = []
         for logical in range(len(self.si.cores)):
             ccd, ccx, core = self.cmap.slots[logical]
             r = self.smu.send("rsmu", p.co_get_rsmu, cpudb.core_mask(self.si.family, ccd, ccx, core))
             if not r.ok:
-                return f"el SMU respondió «{r.text}»", None
+                return es("el SMU respondió «{r}»", r=r.text), None
             values.append(cpudb.decode_co(r.args[0]))
             if not self.cmap.verified:
                 break   # sin mapa fiable solo leemos el primero como prueba
@@ -185,11 +186,11 @@ class Daemon:
             st["ppt"], st["tdc"], st["edc"], st["tctl"] = (pm["ppt"][1], pm["tdc"][1], pm["edc"][1], pm["thm"][1])
             if self.apu:
                 st["ppt_slow"], st["stapm"] = pm.get("ppt_slow_limit"), pm.get("stapm_limit")
-            st["source"] = "tabla PM"
+            st["source"] = es("tabla PM")
         elif self.spec.stock:
             st["ppt"], st["tdc"], st["edc"] = self.spec.stock
             st["tctl"] = self.spec.tjmax
-            st["source"] = "especificación AMD"
+            st["source"] = es("especificación AMD")
         _save(STOCK_FILE, st)
         return st
 
@@ -202,7 +203,8 @@ class Daemon:
     # --- aplicar ------------------------------------------------------------
     def _limit(self, results, label, cmds, value, unit_scale=1000):
         r = self.smu.send_pair(cmds, self.prof.style, round(value * unit_scale))
-        results.append({"item": label, "ok": r.ok, "msg": "aplicado" if r.ok else f"el SMU respondió «{r.text}»"})
+        results.append({"item": label, "ok": r.ok, "msg": es("aplicado") if r.ok else es(
+                "el SMU respondió «{r}»", r=r.text)})
         return r.ok
 
     def _co_all(self, value: int) -> tuple[bool, str]:
@@ -211,8 +213,8 @@ class Daemon:
             if p.co_set_all.get(mb):
                 r = self.smu.send(mb, p.co_set_all[mb], value & 0xFFFF)
                 if r.ok:
-                    return True, "aplicado"
-        return False, f"el SMU respondió «{r.text}»"
+                    return True, es("aplicado")
+        return False, es("el SMU respondió «{r}»", r=r.text)
 
     def _co_core(self, logical: int, value: int) -> tuple[bool, str]:
         p = self.prof
@@ -222,8 +224,8 @@ class Daemon:
             if p.co_set.get(mb):
                 r = self.smu.send(mb, p.co_set[mb], arg)
                 if r.ok:
-                    return True, "aplicado"
-        return False, f"el SMU respondió «{r.text}»"
+                    return True, es("aplicado")
+        return False, es("el SMU respondió «{r}»", r=r.text)
 
     def apply(self, prof: Profile) -> list[dict]:
         if prof.mode == "stock":
@@ -237,8 +239,8 @@ class Daemon:
             if feats["co"] and prof.mode != "manual":
                 results += self._apply_co(prof, feats)
         elif any(getattr(prof, k) is not None for k in ("ppt", "tdc", "edc", "tctl", "oc_mhz")):
-            results.append({"item": "Ajustes del SMU", "ok": False,
-                            "msg": "ryzen_smu no está disponible: solo se aplicó cpufreq"})
+            results.append({"item": es("Ajustes del SMU"), "ok": False,
+                            "msg": es("ryzen_smu no está disponible: solo se aplicó cpufreq")})
         _save(TOUCHED_FILE, self.touched)
         if prof.co_mode != "off" or prof.mode == "manual":
             self.co_probe, self.co_current = self._probe_co()
@@ -272,21 +274,21 @@ class Daemon:
             # Zen/Zen+ y Raven/Picasso usan el mismo comando con argumento 1 = activar
             r = self.smu.send_pair(p.oc_enable, p.style, 1 if p.key in ("zen1", "zenp", "apu0", "apu0p") else 0)
             if not r.ok:
-                msg = f"el SMU rechazó el modo OC («{r.text}»): la placa o la BIOS lo bloquean"
-                return [{"item": "OC manual", "ok": False, "msg": msg}]
+                msg = es("el SMU rechazó el modo OC («{r}»): la placa o la BIOS lo bloquean", r=r.text)
+                return [{"item": es("OC manual"), "ok": False, "msg": msg}]
             t["oc"] = True
             freq = self.smu.send_pair(p.oc_freq_all, p.style, int(prof.oc_mhz) & 0xFFFFF)
             vid = cpudb.voltage_to_vid(float(prof.oc_volts), p.svi)
             volt = self.smu.send_pair(p.oc_vid, p.style, vid)
             ok = freq.ok and volt.ok
-            msg = (f"{prof.oc_mhz} MHz a {cpudb.vid_to_voltage(vid, p.svi):.3f} V" if ok
-                   else f"frecuencia: {freq.text}; voltaje: {volt.text}")
-            return [{"item": "OC manual", "ok": ok, "msg": msg}]
+            msg = (es("{mhz} MHz a {volts} V", mhz=prof.oc_mhz, volts=f"{cpudb.vid_to_voltage(vid, p.svi):.3f}") if ok
+                   else es("frecuencia: {freq}; voltaje: {volt}", freq=freq.text, volt=volt.text))
+            return [{"item": es("OC manual"), "ok": ok, "msg": msg}]
         if t.get("oc"):
             r = self.smu.send_pair(p.oc_disable, p.style, 0)
             t["oc"] = not r.ok
-            return [{"item": "Salir del OC manual", "ok": r.ok,
-                     "msg": "boost automático restaurado" if r.ok else f"«{r.text}»; reinicia para salir"}]
+            return [{"item": es("Salir del OC manual"), "ok": r.ok,
+                     "msg": es("boost automático restaurado") if r.ok else es("«{r}»; reinicia para salir", r=r.text)}]
         return []
 
     def _apply_limits(self, prof: Profile) -> list[dict]:
@@ -301,8 +303,8 @@ class Daemon:
                 t[key] = wanted is not None
             if key == "ppt" and self.apu:
                 self._limit_apu(results, wanted)
-        for key, label, cmds, stock, scale in (("tctl", "Límite de temperatura", p.tctl, st.get("tctl"), 1),
-                                               ("scalar", "Escalar PBO", p.scalar, 1, 100)):
+        for key, label, cmds, stock, scale in (("tctl", es("Límite de temperatura"), p.tctl, st.get("tctl"), 1),
+                                               ("scalar", es("Escalar PBO"), p.scalar, 1, 100)):
             wanted = getattr(prof, key)
             v = stock if wanted is None and t.get(key) else wanted
             if v is not None and cmds and self._limit(results, label, cmds, v, unit_scale=scale):
@@ -311,7 +313,7 @@ class Daemon:
 
     def _limit_apu(self, results: list[dict], ppt: float | None) -> None:
         """Las APU tienen dos límites de potencia más: siguen al PPT o vuelven a fábrica (None)."""
-        for key, label, cmds in (("ppt_slow", "PPT lento", self.prof.ppt_slow),
+        for key, label, cmds in (("ppt_slow", es("PPT lento"), self.prof.ppt_slow),
                                  ("stapm", "STAPM", self.prof.ppt_stapm)):
             v = ppt if ppt is not None else self.stock.get(key)
             if v and cmds:
@@ -322,19 +324,19 @@ class Daemon:
         if prof.co_mode == "all":
             ok, msg = self._co_all(prof.co_all)
             t["co"] = t.get("co") or ok
-            return [{"item": f"Curve Optimizer (todos {prof.co_all:+d})", "ok": ok, "msg": msg}]
+            return [{"item": es("Curve Optimizer (todos {value})", value=f"{prof.co_all:+d}"), "ok": ok, "msg": msg}]
         if prof.co_mode == "per_core" and feats["co_per_core"]:
             replies = [self._co_core(i, v) for i, v in enumerate(prof.co_cores)]
             fails = [(i, msg) for i, (ok, msg) in enumerate(replies) if not ok]
             if not fails:
                 msg = ", ".join(f"{v:+d}" for v in prof.co_cores)
             elif len(fails) == len(prof.co_cores):
-                msg = (f"{fails[0][1]} en todos los núcleos: tu BIOS o placa no permite cambiar el "
-                       "Curve Optimizer desde el sistema")
+                msg = (es("{msg} en todos los núcleos: tu BIOS o placa no permite cambiar el Curve Optimizer desde "
+                          "el sistema", msg=fails[0][1]))
             else:
-                msg = "; ".join(f"núcleo {i}: {m}" for i, m in fails)
+                msg = "; ".join(es("núcleo {i}: {m}", i=i, m=m) for i, m in fails)
             t["co"] = t.get("co") or len(fails) < len(prof.co_cores)
-            return [{"item": "Curve Optimizer por núcleo", "ok": not fails, "msg": msg}]
+            return [{"item": es("Curve Optimizer por núcleo"), "ok": not fails, "msg": msg}]
         if t.get("co"):
             results = self._restore_co()
             t["co"] = not results[0]["ok"]
@@ -344,12 +346,13 @@ class Daemon:
     def _restore_co(self) -> list[dict]:
         stock = self.stock.get("co")
         if stock and self.cmap.verified and self.prof.co_set:
-            fails = [f"núcleo {i}: {m}" for i, v in enumerate(stock) for ok, m in [self._co_core(i, v)] if not ok]
-            return [{"item": "Curve Optimizer de la BIOS", "ok": not fails,
+            fails = [es("núcleo {i}: {m}", i=i, m=m)
+                     for i, v in enumerate(stock) for ok, m in [self._co_core(i, v)] if not ok]
+            return [{"item": es("Curve Optimizer de la BIOS"), "ok": not fails,
                      "msg": "; ".join(fails) or ", ".join(f"{v:+d}" for v in stock)}]
         ok, msg = self._co_all(0)
-        return [{"item": "Curve Optimizer a 0", "ok": ok,
-                 "msg": msg if ok else msg + " (reinicia para volver a lo de la BIOS)"}]
+        return [{"item": es("Curve Optimizer a 0"), "ok": ok,
+                 "msg": msg if ok else es("{msg} (reinicia para volver a lo de la BIOS)", msg=msg)}]
 
     def restore(self) -> list[dict]:
         results: list[dict] = []
@@ -358,7 +361,7 @@ class Daemon:
         if self.smu_ok and self.prof:
             self._restore_smu(results, pending)
         if not results:
-            results.append({"item": "Valores de fábrica", "ok": True, "msg": "no había cambios que deshacer"})
+            results.append({"item": es("Valores de fábrica"), "ok": True, "msg": es("no había cambios que deshacer")})
         self.touched = {k: True for k, failed in pending.items() if failed}
         _save(TOUCHED_FILE, self.touched)
         return results
@@ -375,7 +378,7 @@ class Daemon:
         p, t, st = self.prof, self.touched, self.stock
         if t.get("oc"):
             r = self.smu.send_pair(p.oc_disable, p.style, 0)
-            results.append({"item": "OC manual desactivado", "ok": r.ok, "msg": r.text})
+            results.append({"item": es("OC manual desactivado"), "ok": r.ok, "msg": r.text})
             pending["oc"] = not r.ok
         for key, label in SMU_LIMITS:
             if not t.get(key):
@@ -383,15 +386,15 @@ class Daemon:
             if not st.get(key):
                 pending[key] = True
                 results.append({"item": label, "ok": False,
-                                "msg": "valor de fábrica desconocido: reinicia para restaurarlo"})
+                                "msg": es("valor de fábrica desconocido: reinicia para restaurarlo")})
                 continue
             pending[key] = not self._limit(results, label, getattr(p, key), st[key])
             if key == "ppt" and self.apu:
                 self._limit_apu(results, None)
         if t.get("tctl") and st.get("tctl") and p.tctl:
-            pending["tctl"] = not self._limit(results, "Límite de temperatura", p.tctl, st["tctl"], unit_scale=1)
+            pending["tctl"] = not self._limit(results, es("Límite de temperatura"), p.tctl, st["tctl"], unit_scale=1)
         if t.get("scalar") and p.scalar:
-            pending["scalar"] = not self._limit(results, "Escalar PBO", p.scalar, 1, unit_scale=100)
+            pending["scalar"] = not self._limit(results, es("Escalar PBO"), p.scalar, 1, unit_scale=100)
         if t.get("co"):
             undone = self._restore_co()
             results += undone
@@ -407,7 +410,7 @@ class Daemon:
         if data is None:
             if self.touched:
                 log(f"[{reason}] sin perfil: restaurando valores de fábrica")
-                self.active = {"name": "Fábrica", "source": None, "results": self.restore(), "time": time.time()}
+                self.active = {"name": es("Fábrica"), "source": None, "results": self.restore(), "time": time.time()}
             else:
                 self.active = {"name": None, "source": None, "results": [], "time": time.time()}
             return
@@ -416,7 +419,7 @@ class Daemon:
         except (ValueError, TypeError, KeyError, AttributeError, OverflowError) as e:
             log(f"[{reason}] perfil inválido: {e}")
             self.active = {"name": None, "source": src, "time": time.time(),
-                           "results": [{"item": "Perfil", "ok": False, "msg": f"inválido: {e}"}]}
+                           "results": [{"item": es("Perfil"), "ok": False, "msg": es("inválido: {e}", e=e)}]}
             return
         log(f"[{reason}] aplicando «{prof.name}» ({src})")
         results = self.apply(prof)
@@ -485,7 +488,7 @@ class Daemon:
 
 def main() -> None:
     if os.geteuid() != 0:
-        print("cpu-control-daemon debe ejecutarse como root (systemd).", file=sys.stderr)
+        print(es("cpu-control-daemon debe ejecutarse como root (systemd)."), file=sys.stderr)
         sys.exit(1)
     if sys.argv[1:] == ["--release-fans"]:   # ExecStopPost: el servicio pudo morir sin soltarlos
         FanManager(95, log).release_all()

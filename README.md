@@ -1,5 +1,7 @@
 # CPU Control
 
+[English](README.en.md)
+
 Monitor y ajuste de procesadores **AMD Ryzen** para Linux, al estilo de Ryzen Master.
 Nativo **Wayland** (GTK4 + libadwaita). Funciona desde Zen 1 hasta Zen 5 y detecta qué
 permite tu procesador, tu placa y tu BIOS.
@@ -12,8 +14,10 @@ permite tu procesador, tu placa y tu BIOS.
 | **Ajuste**: modos y perfiles calculados para tu procesador | **Historial** de 1, 5 y 30 min |
 | ![Asistente OC](docs/capturas/asistente.png) | ![Diagnóstico](docs/capturas/diagnostico.png) |
 | **Asistente OC** con tope de voltaje | **Diagnóstico** de lo que permite tu equipo |
-| ![Ventiladores](docs/capturas/ventiladores.png) | |
-| **Ventiladores**: una curva para cada uno | |
+| ![Ventiladores](docs/capturas/ventiladores.png) | ![Cambios](docs/capturas/cambios.png) |
+| **Ventiladores**: una curva para cada uno | **Antes de aplicar**: qué cambia y cómo estaba |
+
+Las capturas usan datos simulados.
 
 ## Qué hace
 
@@ -32,6 +36,23 @@ permite tu procesador, tu placa y tu BIOS.
   BIOS, con una curva o a velocidad fija.
 - **Diagnóstico**: lista lo que falta instalar (con el comando exacto), lo que tu placa o
   BIOS no permite y qué funciones quedan activas en tu equipo.
+
+## Antes de aplicar
+
+Al pulsar «Aplicar» en Ajuste o en Ventiladores, la app muestra cada opción que va a cambiar con su valor
+actual y el nuevo (por ejemplo, PPT 88 W → 72 W). Así, si algo se movió sin querer, lo ves antes de aceptarlo:
+
+- **Aplicar** acepta los cambios.
+- **Descartar cambios** devuelve los controles a lo que está aplicado.
+- **Cancelar** vuelve a la página sin tocar nada.
+
+Si cargaste un perfil y un valor ya no coincide con él, también lo avisa.
+
+## Idioma
+
+La interfaz está en español y en inglés. Por defecto sigue el idioma del sistema (inglés si no es español).
+Se cambia con el botón **ES** de la barra de título y se guarda en `~/.config/cpu-control/config.json`.
+`CPU_CONTROL_LANG=en` fuerza un idioma en una ejecución. El registro del servicio está en español.
 
 ## Perfiles recomendados
 
@@ -256,6 +277,8 @@ esos datos.
 que rechaza el Curve Optimizer. `make lint` pasa ruff con la configuración de
 `pyproject.toml`. `make icons` regenera los iconos simbólicos de `data/icons` con
 `tools/make-icons.py`.
+
+Los textos visibles van dentro de `tr("…")` y su traducción en `cpucontrol/i18n/en.json`; una prueba falla si falta alguna.
 
 Los iconos de la interfaz (`cpuc-*-symbolic`) son SVG hechos solo con rellenos: GTK los
 recolorea según el estado (verde, ámbar, rojo) igual que los de Adwaita.

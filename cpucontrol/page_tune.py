@@ -10,11 +10,12 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gtk
 
-from . import cpudb, presets, system
-from .common import (badge, clear, field_row, icon, icon_button, icon_pill, lbl, named, page_box, panel, result_icon,
-                     scrolled, section_title, set_button_label, stack_when_narrow)
+from . import changes, cpudb, cpufreq, presets, system
+from .common import (badge, clear, confirm_changes, field_row, icon, icon_button, icon_pill, lbl, named, page_box,
+                     panel, result_icon, scrolled, section_title, set_button_label, stack_when_narrow)
+from .i18n import tk, tr, tr_message
 from .paths import BOOT_FILE, SESSION_FILE, P
-from .profile import Profile, ValidationError, load_user_profiles, preset, save_user_profiles, validate
+from .profile import Profile, ValidationError, load_user_profiles, preset, profile_label, save_user_profiles, validate
 
 if TYPE_CHECKING:
     from .app import MainWindow
@@ -26,8 +27,8 @@ class LimitRow(Gtk.Box):
     def __init__(self, title, unit, lo, hi, step=1, digits=0):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         top = Gtk.Box(spacing=8)
-        self.switch = Gtk.Switch(valign=Gtk.Align.CENTER, tooltip_text="Personalizar este valor")
-        named(self.switch, f"Personalizar {title}")
+        self.switch = Gtk.Switch(valign=Gtk.Align.CENTER, tooltip_text=tr("Personalizar este valor"))
+        named(self.switch, tr("Personalizar {title}", title=title))
         top.append(self.switch)
         top.append(lbl(title, hexpand=True, wrap=True))
         self.stock = lbl("", ["dim", "small", "mono"])
@@ -55,9 +56,9 @@ class LimitRow(Gtk.Box):
         self.scale.clear_marks()
         if stock:
             self.scale.add_mark(stock, Gtk.PositionType.BOTTOM, None)
-            self.stock.set_label(f"fábrica {stock:g}{unit}")
+            self.stock.set_label(tr("fábrica {stock}{unit}", stock=f"{stock:g}", unit=unit))
         else:
-            self.stock.set_label("fábrica desconocida")
+            self.stock.set_label(tr("fábrica desconocida"))
 
     def get(self):
         return self.adj.get_value() if self.switch.get_active() else None
@@ -71,7 +72,7 @@ class LimitRow(Gtk.Box):
 
 
 class TuningPage(Gtk.Box):
-    MODES = (("eco", "Eco"), ("stock", "Fábrica"), ("pbo", "PBO"), ("manual", "Manual"))
+    MODES = (("eco", "Eco"), ("stock", tk("Fábrica")), ("pbo", "PBO"), ("manual", tk("Manual")))
     MODE_ICONS: ClassVar = {"eco": "cpuc-eco-symbolic", "stock": "cpuc-stock-symbolic", "pbo": "cpuc-pbo-symbolic",
                             "manual": "cpuc-manual-symbolic"}
     # icono de cada perfil recomendado (por id de presets)
@@ -80,16 +81,17 @@ class TuningPage(Gtk.Box):
                               "rendimiento": "cpuc-speed-symbolic", "maximo": "cpuc-pbo-symbolic",
                               "co": "cpuc-curve-symbolic", "guia": "cpuc-assist-symbolic",
                               "ahorro": "cpuc-boot-symbolic"}
-    HINTS: ClassVar = {"eco": "Baja PPT/TDC/EDC parecido al modo Eco de AMD: menos calor y consumo.",
-             "stock": "Deshace todo lo que cambió esta app y vuelve a los valores de la BIOS.",
-             "pbo": "Ajusta límites de potencia y Curve Optimizer; el boost sigue siendo automático.",
-             "manual": "Frecuencia y voltaje fijos para todos los núcleos (desactiva el boost)."}
+    HINTS: ClassVar = {"eco": tk("Baja PPT/TDC/EDC parecido al modo Eco de AMD: menos calor y consumo."),
+             "stock": tk("Deshace todo lo que cambió esta app y vuelve a los valores de la BIOS."),
+             "pbo": tk("Ajusta límites de potencia y Curve Optimizer; el boost sigue siendo automático."),
+             "manual": tk("Frecuencia y voltaje fijos para todos los núcleos (desactiva el boost).")}
 
     def __init__(self, win: MainWindow):
         super().__init__(orientation=Gtk.Orientation.VERTICAL)
         self.win = win
         self.profiles = load_user_profiles()
         self._loading = False
+        self._loaded: tuple[str, Profile] | None = None   # perfil cargado en los controles, tal como venía
         self.co_rows: list[Gtk.Adjustment] = []
         root = page_box()
         self.append(scrolled(root))
@@ -132,8 +134,8 @@ class TuningPage(Gtk.Box):
         top = Gtk.Box(spacing=10, hexpand=True)
         bar.append(top)
         top.append(badge("cpuc-tune-symbolic", "accent", 18))
-        top.append(lbl("Modo", ["section-title"], valign=Gtk.Align.CENTER))
-        seg, self.mode_btns = self._segmented([(k, text, self.MODE_ICONS[k]) for k, text in self.MODES],
+        top.append(lbl(tr("Modo"), ["section-title"], valign=Gtk.Align.CENTER))
+        seg, self.mode_btns = self._segmented([(k, tr(text), self.MODE_ICONS[k]) for k, text in self.MODES],
                                               self._mode_toggled, valign=Gtk.Align.CENTER)
         top.append(seg)
         self.hint = lbl("", ["dim", "small"], wrap=True, hexpand=True, valign=Gtk.Align.CENTER)
@@ -142,14 +144,14 @@ class TuningPage(Gtk.Box):
         bar.append(top)
         top.append(icon("cpuc-profile-symbolic", 16, ["key-icon"]))
         self.prof_model = Gtk.StringList()
-        self.prof_dd = named(Gtk.DropDown(model=self.prof_model, valign=Gtk.Align.CENTER), "Perfil guardado")
+        self.prof_dd = named(Gtk.DropDown(model=self.prof_model, valign=Gtk.Align.CENTER), tr("Perfil guardado"))
         self.prof_dd.connect("notify::selected", self._profile_selected)
         top.append(self.prof_dd)
-        save = icon_button("Guardar…", "cpuc-save-symbolic", valign=Gtk.Align.CENTER)
+        save = icon_button(tr("Guardar…"), "cpuc-save-symbolic", valign=Gtk.Align.CENTER)
         save.connect("clicked", self._save_as)
         top.append(save)
-        dele = named(Gtk.Button(icon_name="cpuc-trash-symbolic", tooltip_text="Eliminar perfil",
-                                valign=Gtk.Align.CENTER), "Eliminar perfil")
+        dele = named(Gtk.Button(icon_name="cpuc-trash-symbolic", tooltip_text=tr("Eliminar perfil"),
+                                valign=Gtk.Align.CENTER), tr("Eliminar perfil"))
         dele.connect("clicked", self._delete)
         top.append(dele)
         return bar
@@ -166,40 +168,40 @@ class TuningPage(Gtk.Box):
         self.pre_box = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=True, min_children_per_line=2,
                                    max_children_per_line=4, column_spacing=10, row_spacing=10)
         box.append(self.pre_box)
-        box.append(lbl("Cargar un perfil solo llena los controles; revisa y pulsa «Aplicar». Con Curve "
-                       "Optimizer, deja «Aplicar al iniciar» apagado hasta comprobar que es estable.",
+        box.append(lbl(tr("Cargar un perfil solo llena los controles; revisa y pulsa «Aplicar». Con Curve "
+                       "Optimizer, deja «Aplicar al iniciar» apagado hasta comprobar que es estable."),
                        ["dim", "small"], wrap=True))
         return box
 
     def _build_limits(self) -> Gtk.Box:
-        self.lim_panel = panel("Límites PBO", icon_name="cpuc-power-symbolic")
+        self.lim_panel = panel(tr("Límites PBO"), icon_name="cpuc-power-symbolic")
         self.lim_note = lbl("", ["unavailable"], wrap=True)
         self.lim_panel.append(self.lim_note)
-        self.r_ppt = LimitRow("PPT — potencia del paquete", "W", 15, 300)
-        self.r_tdc = LimitRow("TDC — corriente sostenida", "A", 10, 200)
-        self.r_edc = LimitRow("EDC — corriente pico", "A", 10, 300)
-        self.r_tctl = LimitRow("Límite de temperatura", "°C", 60, 95)
-        self.r_scalar = LimitRow("Escalar PBO", "×", 1, 10)
+        self.r_ppt = LimitRow(tr("PPT — potencia del paquete"), "W", 15, 300)
+        self.r_tdc = LimitRow(tr("TDC — corriente sostenida"), "A", 10, 200)
+        self.r_edc = LimitRow(tr("EDC — corriente pico"), "A", 10, 300)
+        self.r_tctl = LimitRow(tr("Límite de temperatura"), "°C", 60, 95)
+        self.r_scalar = LimitRow(tr("Escalar PBO"), "×", 1, 10)
         self.lim_rows = (self.r_ppt, self.r_tdc, self.r_edc, self.r_tctl, self.r_scalar)
         for r in self.lim_rows:
             self.lim_panel.append(r)
-        self.lim_panel.append(lbl("Apagado = no se toca ese valor. Lo que dejes de personalizar vuelve al "
-                                  "valor de fábrica al aplicar.", ["dim", "small"], wrap=True))
+        self.lim_panel.append(lbl(tr("Apagado = no se toca ese valor. Lo que dejes de personalizar vuelve al "
+                                  "valor de fábrica al aplicar."), ["dim", "small"], wrap=True))
         return self.lim_panel
 
     def _build_freq(self) -> Gtk.Box:
-        self.freq_panel = panel("Frecuencia (cpufreq / amd-pstate)", icon_name="cpuc-speed-symbolic")
+        self.freq_panel = panel(tr("Frecuencia (cpufreq / amd-pstate)"), icon_name="cpuc-speed-symbolic")
         self.boost = named(Gtk.Switch(valign=Gtk.Align.CENTER), "Precision Boost")
         self.freq_panel.append(field_row("cpuc-pbo-symbolic", "Precision Boost", self.boost))
-        self.epp = named(Gtk.DropDown(model=Gtk.StringList()), "Preferencia de energía")
-        self.freq_panel.append(field_row("cpuc-eco-symbolic", "Preferencia de energía (EPP)", self.epp))
-        self.gov = named(Gtk.DropDown(model=Gtk.StringList()), "Gobernador")
-        self.freq_panel.append(field_row("cpuc-tune-symbolic", "Gobernador", self.gov))
-        self.fmin = named(Gtk.SpinButton.new_with_range(400, 6000, 25), "Frecuencia mínima")
-        self.fmax = named(Gtk.SpinButton.new_with_range(400, 6000, 25), "Frecuencia máxima")
+        self.epp = named(Gtk.DropDown(model=Gtk.StringList()), tr("Preferencia de energía"))
+        self.freq_panel.append(field_row("cpuc-eco-symbolic", tr("Preferencia de energía (EPP)"), self.epp))
+        self.gov = named(Gtk.DropDown(model=Gtk.StringList()), tr("Gobernador"))
+        self.freq_panel.append(field_row("cpuc-tune-symbolic", tr("Gobernador"), self.gov))
+        self.fmin = named(Gtk.SpinButton.new_with_range(400, 6000, 25), tr("Frecuencia mínima"))
+        self.fmax = named(Gtk.SpinButton.new_with_range(400, 6000, 25), tr("Frecuencia máxima"))
         row = Gtk.Box(spacing=10)
-        for w in (icon("cpuc-clock-symbolic", 14, ["key-icon"]), lbl("Mín.", ["dim"]), self.fmin,
-                  lbl("Máx.", ["dim"]), self.fmax, lbl("MHz", ["dim"])):
+        for w in (icon("cpuc-clock-symbolic", 14, ["key-icon"]), lbl(tr("Mín."), ["dim"]), self.fmin,
+                  lbl(tr("Máx."), ["dim"]), self.fmax, lbl("MHz", ["dim"])):
             row.append(w)
         self.freq_panel.append(row)
         self.freq_note = lbl("", ["unavailable"], wrap=True)
@@ -212,26 +214,26 @@ class TuningPage(Gtk.Box):
         title = section_title("Curve Optimizer", "cpuc-curve-symbolic")
         title.set_hexpand(True)
         head.append(title)
-        seg, self.co_btns = self._segmented((("off", "Sin cambios", "cpuc-stock-symbolic"),
-                                             ("all", "Todos", "cpuc-cores-symbolic"),
-                                             ("per_core", "Por núcleo", "cpuc-chip-symbolic")), self._co_toggled)
+        seg, self.co_btns = self._segmented((("off", tr("Sin cambios"), "cpuc-stock-symbolic"),
+                                             ("all", tr("Todos"), "cpuc-cores-symbolic"),
+                                             ("per_core", tr("Por núcleo"), "cpuc-chip-symbolic")), self._co_toggled)
         head.append(seg)
         self.co_panel.append(head)
-        self.co_panel.append(lbl("Valores negativos bajan el voltaje en toda la curva: menos calor y más boost "
+        self.co_panel.append(lbl(tr("Valores negativos bajan el voltaje en toda la curva: menos calor y más boost "
                                  "sostenido. Si te pasas, el equipo se cuelga o se reinicia; baja de 5 en 5 y "
-                                 "prueba con carga y en reposo.", ["dim", "small"], wrap=True))
+                                 "prueba con carga y en reposo."), ["dim", "small"], wrap=True))
         self.co_note = lbl("", ["unavailable"], wrap=True)
         self.co_panel.append(self.co_note)
         self.co_stack = Gtk.Stack()
-        self.co_stack.add_named(lbl("El Curve Optimizer queda como lo dejó la BIOS.", ["dim"]), "off")
+        self.co_stack.add_named(lbl(tr("El Curve Optimizer queda como lo dejó la BIOS."), ["dim"]), "off")
         self.co_all_adj = Gtk.Adjustment(lower=-30, upper=30, step_increment=1, page_increment=5)
         every = Gtk.Box(spacing=10, css_classes=["co-row"])
         every.append(icon("cpuc-cores-symbolic", 14, ["key-icon"]))
-        every.append(lbl("Todos los núcleos", hexpand=False))
+        every.append(lbl(tr("Todos los núcleos"), hexpand=False))
         every.append(named(Gtk.Scale(adjustment=self.co_all_adj, draw_value=False, hexpand=True, digits=0),
-                           "Curve Optimizer todos los núcleos"))
+                           tr("Curve Optimizer todos los núcleos")))
         every.append(named(Gtk.SpinButton(adjustment=self.co_all_adj, numeric=True, width_chars=4),
-                           "Curve Optimizer todos los núcleos"))
+                           tr("Curve Optimizer todos los núcleos")))
         self.co_stack.add_named(every, "all")
         self.co_cores_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         self.co_stack.add_named(self.co_cores_box, "per_core")
@@ -239,23 +241,23 @@ class TuningPage(Gtk.Box):
         return self.co_panel
 
     def _build_oc(self) -> Gtk.Box:
-        self.oc_panel = panel("OC manual", icon_name="cpuc-manual-symbolic")
-        self.oc_panel.append(lbl("Fija la misma frecuencia y voltaje para todos los núcleos y desactiva el boost "
+        self.oc_panel = panel(tr("OC manual"), icon_name="cpuc-manual-symbolic")
+        self.oc_panel.append(lbl(tr("Fija la misma frecuencia y voltaje para todos los núcleos y desactiva el boost "
                                  "automático. Útil para pruebas; para uso diario suele rendir mejor PBO con "
-                                 "Curve Optimizer.", ["dim", "small"], wrap=True))
+                                 "Curve Optimizer."), ["dim", "small"], wrap=True))
         self.oc_note = lbl("", ["unavailable"], wrap=True)
         self.oc_panel.append(self.oc_note)
-        self.r_ocf = LimitRow("Frecuencia de todos los núcleos", "MHz", 2000, 5000, step=25)
-        self.r_ocv = LimitRow("Voltaje del núcleo", "V", 0.8, 1.4, step=0.00625, digits=4)
+        self.r_ocf = LimitRow(tr("Frecuencia de todos los núcleos"), "MHz", 2000, 5000, step=25)
+        self.r_ocv = LimitRow(tr("Voltaje del núcleo"), "V", 0.8, 1.4, step=0.00625, digits=4)
         for r in (self.r_ocf, self.r_ocv):
             r.switch.set_active(True)
             r.switch.set_visible(False)
             self.oc_panel.append(r)
         warnbox = Gtk.Box(spacing=10, css_classes=["warnbox"])
         warnbox.append(icon("cpuc-warn-symbolic", 16, ["tone-orange"]))
-        warnbox.append(lbl("Tope de voltaje: 1.30 V en Zen 2/3 y 1.20 V en Zen 4/5. Con OC manual no hay "
+        warnbox.append(lbl(tr("Tope de voltaje: 1.30 V en Zen 2/3 y 1.20 V en Zen 4/5. Con OC manual no hay "
                            "límites PPT/TDC/EDC: en placas B350/A320 vigila los VRM. Usa el Asistente para "
-                           "encontrar la frecuencia estable de tu chip.", ["small"], wrap=True, hexpand=True))
+                           "encontrar la frecuencia estable de tu chip."), ["small"], wrap=True, hexpand=True))
         self.oc_panel.append(warnbox)
         return self.oc_panel
 
@@ -263,18 +265,19 @@ class TuningPage(Gtk.Box):
         act = panel(None, spacing=10)
         bootrow = Gtk.Box(spacing=10)
         bootrow.append(badge("cpuc-boot-symbolic", "accent", 14, ["small-badge"]))
-        bootrow.append(lbl("Aplicar al iniciar el sistema", hexpand=True, valign=Gtk.Align.CENTER))
-        self.boot = named(Gtk.Switch(valign=Gtk.Align.CENTER), "Aplicar al iniciar el sistema")
+        bootrow.append(lbl(tr("Aplicar al iniciar el sistema"), hexpand=True, valign=Gtk.Align.CENTER))
+        self.boot = named(Gtk.Switch(valign=Gtk.Align.CENTER), tr("Aplicar al iniciar el sistema"))
         bootrow.append(self.boot)
         act.append(bootrow)
-        act.append(lbl("Apagado: el perfil dura hasta reiniciar. Recomendado mientras pruebas la estabilidad.",
+        act.append(lbl(tr("Apagado: el perfil dura hasta reiniciar. Recomendado mientras pruebas la estabilidad."),
                        ["dim", "small"], wrap=True))
         self.results = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         act.append(self.results)
         btns = Gtk.Box(spacing=8)
-        rst = icon_button("Restablecer de fábrica", "cpuc-reset-symbolic", ["big-button"], hexpand=True)
+        rst = icon_button(tr("Restablecer de fábrica"), "cpuc-reset-symbolic", ["big-button"], hexpand=True)
         rst.connect("clicked", lambda *_: self._reset())
-        self.apply_btn = icon_button("Aplicar", "cpuc-ok-symbolic", ["big-button", "suggested-action"], hexpand=True)
+        self.apply_btn = icon_button(tr("Aplicar"), "cpuc-ok-symbolic", ["big-button", "suggested-action"],
+                                     hexpand=True)
         self.apply_btn.connect("clicked", lambda *_: self._apply())
         btns.append(rst)
         btns.append(self.apply_btn)
@@ -303,7 +306,7 @@ class TuningPage(Gtk.Box):
 
     def _unavailable(self, name: str) -> str:
         c = self.win.report.cap(name)
-        return f"No disponible: {c.reason if c else ''}."
+        return tr("No disponible: {reason}.", reason=c.reason if c else "")
 
     def _setup_limits(self, lim: dict, feats: dict, stock: dict) -> None:
         on = feats.get("limits", False)
@@ -311,7 +314,7 @@ class TuningPage(Gtk.Box):
             r.set_sensitive(on)
         self.r_scalar.set_sensitive(feats.get("scalar", False))
         self.lim_note.set_visible(not on)
-        self.lim_note.set_label(self._unavailable("Límites PBO (PPT/TDC/EDC)"))
+        self.lim_note.set_label(self._unavailable(tr("Límites PBO (PPT/TDC/EDC)")))
         if lim:
             self.r_ppt.set_range(*lim["ppt"], stock.get("ppt"), " W")
             self.r_tdc.set_range(*lim["tdc"], stock.get("tdc"), " A")
@@ -334,10 +337,10 @@ class TuningPage(Gtk.Box):
             self.fmax.set_value((f.max_khz or f.hw_max_khz) // 1000)
         notes = []
         if not f.epps:
-            notes.append("EPP necesita amd-pstate en modo activo")
+            notes.append(tr("EPP necesita amd-pstate en modo activo"))
         if not self.win.service_running:
-            notes.append("los cambios necesitan el servicio activo")
-        self.freq_note.set_label(" · ".join(notes).capitalize())
+            notes.append(tr("los cambios necesitan el servicio activo"))
+        self.freq_note.set_label(" · ".join(notes)[:1].upper() + " · ".join(notes)[1:])
         self.freq_note.set_visible(bool(notes))
 
     def _setup_co(self, si: system.SystemInfo, st: dict, lim: dict, feats: dict) -> None:
@@ -351,7 +354,7 @@ class TuningPage(Gtk.Box):
         if not available:
             note = self._unavailable("Curve Optimizer")
         elif not per_core:
-            note = "Por núcleo no disponible: el mapa de núcleos no se pudo verificar."
+            note = tr("Por núcleo no disponible: el mapa de núcleos no se pudo verificar.")
         self.co_note.set_label(note)
         self.co_note.set_visible(bool(note))
 
@@ -376,15 +379,16 @@ class TuningPage(Gtk.Box):
         row = Gtk.Box(spacing=10, css_classes=["co-row"])
         row.append(icon("cpuc-star-symbolic" if best else "cpuc-chip-symbolic", 13,
                         ["tone-accent" if best else "key-icon"]))
-        row.append(lbl(f"Núcleo {i}", ["mono"], width_chars=9 if narrow else 10))
+        row.append(lbl(tr("Núcleo {i}", i=i), ["mono"], width_chars=9 if narrow else 10))
         scale = named(Gtk.Scale(adjustment=adj, draw_value=False, hexpand=True, digits=0),
-                      f"Curve Optimizer núcleo {i}")
+                      tr("Curve Optimizer núcleo {i}", i=i))
         scale.set_size_request(110 if narrow else 160, -1)
         row.append(scale)
-        row.append(named(Gtk.SpinButton(adjustment=adj, numeric=True, width_chars=3), f"Curve Optimizer núcleo {i}"))
+        row.append(named(Gtk.SpinButton(adjustment=adj, numeric=True, width_chars=3), tr(
+                "Curve Optimizer núcleo {i}", i=i)))
         if bios is not None:
             note = lbl(f"{bios:+d}" if narrow else f"BIOS {bios:+d}", ["dim", "small", "mono"])
-            note.set_tooltip_text(f"Valor de la BIOS: {bios:+d}")
+            note.set_tooltip_text(tr("Valor de la BIOS: {value}", value=f"{bios:+d}"))
             row.append(note)
         return row
 
@@ -393,30 +397,38 @@ class TuningPage(Gtk.Box):
         if lim.get("oc_mhz"):
             boost = (f.hw_max_khz or 0) // 1000
             self.r_ocf.set_range(*lim["oc_mhz"], boost or None, " MHz")
-            self.r_ocf.stock.set_label(f"boost máx. {boost} MHz")
+            self.r_ocf.stock.set_label(tr("boost máx. {boost} MHz", boost=boost))
             self.r_ocv.set_range(*lim["oc_volts"])
-            self.r_ocv.stock.set_label(f"máx. permitido {lim['oc_volts'][1]:.2f} V")
-        self.oc_note.set_label(self._unavailable("OC manual (frecuencia y voltaje fijos)"))
+            self.r_ocv.stock.set_label(tr("máx. permitido {oc_volts} V", oc_volts=f"{lim['oc_volts'][1]:.2f}"))
+        self.oc_note.set_label(self._unavailable(tr("OC manual (frecuencia y voltaje fijos)")))
         self.oc_note.set_visible(not available)
         for r in (self.r_ocf, self.r_ocv):
             r.set_sensitive(available)
         self.mode_btns["manual"].set_sensitive(available)
 
-    def _load_applied(self, active: dict) -> None:
-        """Carga en los controles el perfil aplicado (sesión o arranque)."""
+    @staticmethod
+    def _applied() -> tuple[Profile | None, bool]:
+        """(perfil aplicado, si es el de arranque). Manda el de la sesión."""
         for path in (SESSION_FILE, BOOT_FILE):
             try:
                 with open(P(path)) as fh:
-                    applied = Profile.from_dict(json.load(fh).get("profile", {}))
+                    return Profile.from_dict(json.load(fh).get("profile", {})), path == BOOT_FILE
             except (OSError, ValueError, TypeError, AttributeError):
                 continue
-            self.boot.set_active(path == BOOT_FILE)
+        return None, False
+
+    def _load_applied(self, active: dict) -> None:
+        """Carga en los controles el perfil aplicado (sesión o arranque)."""
+        applied, boot = self._applied()
+        if applied:
+            self.boot.set_active(boot)
             self.load(applied)
             return
         self.mode_btns.get(active.get("mode") or "pbo", self.mode_btns["pbo"]).set_active(True)
 
     # --- perfiles recomendados ---
-    NEED_TEXT: ClassVar = {"limits": "Necesita ryzen_smu", "co": "Necesita ryzen_smu", "boost": "Sin control de boost"}
+    NEED_TEXT: ClassVar = {"limits": tk("Necesita ryzen_smu"), "co": tk("Necesita ryzen_smu"), "boost": tk(
+            "Sin control de boost")}
 
     def _build_presets(self, si: system.SystemInfo, lim: dict, feats: dict, stock: dict) -> None:
         """Con el servicio detenido (`feats` vacío) se muestran los de este modelo, como referencia."""
@@ -428,7 +440,8 @@ class TuningPage(Gtk.Box):
             co_range = 30 if gen in ("Zen 3", "Zen 3+") else 50 if (gen or "").startswith(("Zen 4", "Zen 5")) else 0
         self._presets = presets.build(spec, stock if feats else {}, feats, si.cores, co_range, si.cpufreq.epps,
                                       oc_cap=cpudb.max_manual_voltage(gen))
-        self.pre_title.set_label(f"Perfiles para tu {f'Ryzen {spec.model}' if spec.model else si.model_name}")
+        self.pre_title.set_label(tr("Perfiles para tu {model}",
+                                    model=f'Ryzen {spec.model}' if spec.model else si.model_name))
         self.pre_sub.set_label(self._preset_summary(spec, stock.get("source") if feats else None))
         for pr in self._presets:
             self.pre_box.append(self._preset_card(pr, feats))
@@ -436,12 +449,14 @@ class TuningPage(Gtk.Box):
     @staticmethod
     def _preset_summary(spec: presets.Spec, source: str | None) -> str:
         if not (spec.known and spec.stock):
-            return " ".join(spec.notes) or "Perfiles calculados a partir de los valores del procesador."
-        base = (f"Límites de fábrica leídos del procesador ({source})" if source == "tabla PM" else
-                f"Límites oficiales de AMD para {spec.tdp} W")
-        return (f"{base}: PPT {spec.stock[0]} W · TDC {spec.stock[1]} A · EDC {spec.stock[2]} A · "
-                f"Tjmax {spec.tjmax} °C · boost {spec.boost_ghz} GHz. Tope de los perfiles: "
-                f"PPT {spec.cap[0]} W ({spec.cap_reason}). " + " ".join(spec.notes))
+            return " ".join(spec.notes) or tr("Perfiles calculados a partir de los valores del procesador.")
+        base = (tr("Límites de fábrica leídos del procesador ({source})", source=tr(source))
+                if source == "tabla PM" else
+                tr("Límites oficiales de AMD para {tdp} W", tdp=spec.tdp))
+        return (tr("{base}: PPT {ppt} W · TDC {tdc} A · EDC {edc} A · Tjmax {tjmax} °C · boost {boost_ghz} GHz. Tope "
+                   "de los perfiles: PPT {cap} W ({cap_reason}). ", base=base, ppt=spec.stock[0], tdc=spec.stock[1],
+                   edc=spec.stock[2], tjmax=spec.tjmax, boost_ghz=spec.boost_ghz, cap=spec.cap[0],
+                   cap_reason=spec.cap_reason) + " ".join(spec.notes))
 
     def _preset_card(self, pr: presets.Preset, feats: dict) -> Gtk.Box:
         recommended, low = pr.id == "eficiente", pr.risk == "bajo"
@@ -450,15 +465,16 @@ class TuningPage(Gtk.Box):
         top = Gtk.Box(spacing=10)
         top.append(badge(self.PRESET_ICONS.get(pr.id, "cpuc-profile-symbolic"), "accent" if recommended else "", 15,
                          ["small-badge"]))
-        top.append(lbl(pr.name, ["preset-name"], hexpand=True, wrap=True, max_width_chars=13, valign=Gtk.Align.CENTER))
-        top.append(icon_pill("cpuc-ok-symbolic" if low else "cpuc-warn-symbolic", f"riesgo {pr.risk}",
+        top.append(lbl(profile_label(pr.name), ["preset-name"], hexpand=True, wrap=True, max_width_chars=13,
+                       valign=Gtk.Align.CENTER))
+        top.append(icon_pill("cpuc-ok-symbolic" if low else "cpuc-warn-symbolic", tr("riesgo {risk}", risk=tr(pr.risk)),
                              "ok" if low else "warn"))
         card.append(top)
         # max_width_chars baja el ancho natural: así caben 3 o 4 tarjetas por fila
         card.append(lbl(pr.summary, ["mono", "small"], wrap=True, max_width_chars=28))
         card.append(lbl(pr.detail, ["dim", "small"], wrap=True, max_width_chars=30, vexpand=True, yalign=0))
         missing = next((n for n in pr.needs if not feats.get(n)), None)
-        btn = icon_button(self.NEED_TEXT.get(missing, "No disponible") if missing else "Cargar",
+        btn = icon_button(tr(self.NEED_TEXT.get(missing, tk("No disponible"))) if missing else tr("Cargar"),
                           "cpuc-info-symbolic" if missing else "cpuc-play-symbolic")
         btn.set_sensitive(not missing)
         btn.connect("clicked", lambda *_: self._load_preset(pr))
@@ -468,13 +484,13 @@ class TuningPage(Gtk.Box):
     def _load_preset(self, pr):
         if pr.values.get("mode") == "stock":
             self.mode_btns["stock"].set_active(True)
-            self.win.toast("Perfil «Fábrica» listo: pulsa «Restablecer y aplicar»")
+            self.win.toast(tr("Perfil «Fábrica» listo: pulsa «Restablecer y aplicar»"))
             return
         prof = Profile.from_dict({"name": pr.name, **pr.values})
         if prof.co_mode == "per_core" and len(prof.co_cores) != len(self.co_rows):
             prof.co_mode = "off"
-        self.load(prof)
-        self.win.toast(f"Perfil «{pr.name}» cargado: revisa los valores y pulsa «Aplicar»")
+        self.load(prof, name=profile_label(pr.name))
+        self.win.toast(tr("Perfil «{name}» cargado: revisa los valores y pulsa «Aplicar»", name=profile_label(pr.name)))
 
     # --- modos y perfiles ---
     def _mode(self) -> str:
@@ -483,11 +499,12 @@ class TuningPage(Gtk.Box):
     def _mode_toggled(self, btn, key):
         if not btn.get_active():
             return
-        self.hint.set_label(self.HINTS[key])
+        self.hint.set_label(tr(self.HINTS[key]))
         self.lim_panel.set_visible(key in ("eco", "pbo"))
         self.co_panel.set_visible(key == "pbo")
         self.oc_panel.set_visible(key == "manual")
         self.freq_panel.set_visible(key != "stock")
+        set_button_label(self.apply_btn, tr("Restablecer y aplicar") if key == "stock" else tr("Aplicar"))
         if self._loading:
             return
         st = self.win.status
@@ -501,20 +518,29 @@ class TuningPage(Gtk.Box):
             p.mode = key
             if p.co_mode == "per_core" and len(p.co_cores) != len(self.co_rows):
                 p.co_mode = "off"
-            self.load(p, keep_mode=True)
+            self.load(p, keep_mode=True, name=profile_label(match.name))
         elif lim and key != "stock":
             p = preset(key, lim, stock, len(self.win.si.cores))
             current = st.get("co_current") or stock.get("co")
             if p.co_mode == "per_core" and current and len(current) == len(p.co_cores):
                 p.co_cores = list(current)   # partir de lo que hay ahora, no de cero
-            self.load(p, keep_mode=True)
-        set_button_label(self.apply_btn, "Restablecer y aplicar" if key == "stock" else "Aplicar")
+            self.load(p, keep_mode=True, name=profile_label(p.name))
+
+    def copy_from(self, other: TuningPage) -> None:
+        """Lo que se veía en otra ventana (al cambiar de idioma), aplicado o no."""
+        self.load(other.current())
+        self._loaded = other._loaded
+        self.boot.set_active(other.boot.get_active())
+        self._loading = True
+        self.prof_dd.set_selected(other.prof_dd.get_selected())
+        self._loading = False
 
     def _co_toggled(self, btn, key):
         if btn.get_active():
             self.co_stack.set_visible_child_name(key)
 
-    def load(self, p: Profile, keep_mode=False):
+    def load(self, p: Profile, keep_mode=False, name: str | None = None):
+        """Con `name`, recuerda cómo venía el perfil para avisar al aplicar de lo que se movió después."""
         self._loading = True
         stock = self.win.status.get("stock", {})
         if not keep_mode:
@@ -544,6 +570,7 @@ class TuningPage(Gtk.Box):
         if p.max_mhz:
             self.fmax.set_value(p.max_mhz)
         self._loading = False
+        self._loaded = (name, self.current()) if name else None
 
     def current(self, name=None) -> Profile:
         mode = self._mode()
@@ -585,7 +612,7 @@ class TuningPage(Gtk.Box):
     def _refresh_profiles(self, select=None):
         self._loading = True
         self.prof_model.splice(0, self.prof_model.get_n_items(),
-                               ["Perfil sin guardar"] + [p.name for p in self.profiles])
+                               [tr("Perfil sin guardar")] + [profile_label(p.name) for p in self.profiles])
         self.prof_dd.set_selected(select + 1 if select is not None else 0)
         self._loading = False
 
@@ -594,14 +621,14 @@ class TuningPage(Gtk.Box):
             return
         i = dd.get_selected() - 1
         if 0 <= i < len(self.profiles):
-            self.load(self.profiles[i])
+            self.load(self.profiles[i], name=profile_label(self.profiles[i].name))
 
     def _save_as(self, *_):
-        dlg = Adw.AlertDialog(heading="Guardar perfil", body="Nombre del perfil:")
-        entry = Gtk.Entry(text=self.current().name, activates_default=True)
+        dlg = Adw.AlertDialog(heading=tr("Guardar perfil"), body=tr("Nombre del perfil:"))
+        entry = Gtk.Entry(text=profile_label(self.current().name), activates_default=True)
         dlg.set_extra_child(entry)
-        dlg.add_response("cancel", "Cancelar")
-        dlg.add_response("save", "Guardar")
+        dlg.add_response("cancel", tr("Cancelar"))
+        dlg.add_response("save", tr("Guardar"))
         dlg.set_response_appearance("save", Adw.ResponseAppearance.SUGGESTED)
         dlg.set_default_response("save")
 
@@ -618,76 +645,85 @@ class TuningPage(Gtk.Box):
                 self.profiles[idx] = prof
             save_user_profiles(self.profiles)
             self._refresh_profiles(idx)
-            self.win.toast(f"Perfil «{name}» guardado")
+            self.win.toast(tr("Perfil «{name}» guardado", name=name))
         dlg.connect("response", done)
         dlg.present(self.win)
 
     def _delete(self, *_):
         i = self.prof_dd.get_selected() - 1
         if not (0 <= i < len(self.profiles)):
-            self.win.toast("Elige un perfil guardado para eliminarlo")
+            self.win.toast(tr("Elige un perfil guardado para eliminarlo"))
             return
         name = self.profiles.pop(i).name
         save_user_profiles(self.profiles)
         self._refresh_profiles()
-        self.win.toast(f"Perfil «{name}» eliminado")
+        self.win.toast(tr("Perfil «{name}» eliminado", name=profile_label(name)))
 
     # --- aplicar ---
     def _reset(self):
-        self.win.run_helper(["reset"], None, "Valores de fábrica restaurados")
+        self.win.run_helper(["reset"], None, tr("Valores de fábrica restaurados"))
 
     def _apply(self):
         p = self.current()
-        if p.mode == "stock":
-            self._reset()
-            return
+        stock = p.mode == "stock"
         lim = self.win.status.get("limits") or {}
-        if not lim:
-            self.win.toast("Activa el servicio cpu-control para aplicar cambios (ver Diagnóstico)")
-            return
-        try:
-            validate(p, lim)
-        except ValidationError as e:
-            self.win.toast(str(e))
-            return
+        if not stock:
+            if not lim:
+                self.win.toast(tr("Activa el servicio cpu-control para aplicar cambios (ver Diagnóstico)"))
+                return
+            try:
+                validate(p, lim)
+            except ValidationError as e:
+                self.win.toast(str(e))
+                return
         payload = json.dumps({"profile": p.to_dict(), "boot": self.boot.get_active()})
 
         def go():
-            self.win.run_helper(["apply"], payload, f"Perfil «{p.name}» aplicado")
-        warnings = self._risks(p)
+            if stock:
+                self._reset()
+            else:
+                self.win.run_helper(["apply"], payload, tr("Perfil «{name}» aplicado", name=profile_label(p.name)))
+        found, warnings = self._changes(p), self._risks(p)
         if warnings:
-            self._confirm(warnings, go)
+            warnings.append(tr("«Aplicar al iniciar» está activado: si el equipo se cuelga, al reiniciar se volverá a "
+                               "aplicar.") if self.boot.get_active() else
+                            tr("Si el equipo se cuelga, reinicia: los cambios no son permanentes."))
+        if found or warnings:
+            confirm_changes(self.win, found, go, self._discard, warnings)
         else:
             go()
+
+    def _changes(self, p: Profile) -> list[changes.Change]:
+        applied, boot = self._applied()
+        return changes.tuning_changes(p, applied, self.win.status, cpufreq.capture(), loaded=self._loaded,
+                                      boot=(boot, self.boot.get_active() and p.mode != "stock"))
+
+    def _discard(self) -> None:
+        """Deja los controles como está el equipo ahora."""
+        applied, boot = self._applied()
+        self.load(changes.baseline(applied, cpufreq.capture()))
+        self.boot.set_active(boot)
+        self.win.toast(tr("Cambios descartados"))
 
     @staticmethod
     def _risks(p: Profile) -> list[str]:
         out = []
         if p.mode == "manual":
-            out.append(f"OC manual a {p.oc_mhz} MHz y {p.oc_volts:.3f} V: el boost automático se desactiva.")
+            out.append(tr("OC manual a {oc_mhz} MHz y {oc_volts} V: el boost automático se desactiva.",
+                          oc_mhz=p.oc_mhz, oc_volts=f"{p.oc_volts:.3f}"))
         if (p.co_mode == "per_core" and min(p.co_cores or [0]) < -20) or (p.co_mode == "all" and p.co_all < -20):
-            out.append("Un Curve Optimizer por debajo de −20 suele ser inestable.")
+            out.append(tr("Un Curve Optimizer por debajo de −20 suele ser inestable."))
         return out
-
-    def _confirm(self, warnings: list[str], go) -> None:
-        dlg = Adw.AlertDialog(heading="¿Aplicar estos ajustes?", body="\n".join(warnings) +
-                              ("\n\n«Aplicar al iniciar» está activado: si el equipo se cuelga, al reiniciar "
-                               "se volverá a aplicar." if self.boot.get_active() else
-                               "\n\nSi el equipo se cuelga, reinicia: los cambios no son permanentes."))
-        dlg.add_response("cancel", "Cancelar")
-        dlg.add_response("ok", "Aplicar")
-        dlg.set_response_appearance("ok", Adw.ResponseAppearance.DESTRUCTIVE)
-        dlg.connect("response", lambda _d, r: go() if r == "ok" else None)
-        dlg.present(self.win)
 
     def show_results(self, results, name=None):
         clear(self.results)
         if not results:
             return
-        self.results.append(lbl(f"Último resultado{f' — {name}' if name else ''}:", ["dim", "small"]))
+        self.results.append(lbl(tr("Último resultado{name}:", name=f" — {profile_label(name)}" if name else ""),
+                                ["dim", "small"]))
         for r in results:
             row = Gtk.Box(spacing=8, css_classes=["log-row"])
             row.append(result_icon(bool(r.get("ok"))))
-            row.append(lbl(f"{r.get('item')}: {r.get('msg')}", ["small"], wrap=True, hexpand=True,
-                           selectable=True))
+            text = f"{tr_message(str(r.get('item')))}: {tr_message(str(r.get('msg')))}"
+            row.append(lbl(text, ["small"], wrap=True, hexpand=True, selectable=True))
             self.results.append(row)

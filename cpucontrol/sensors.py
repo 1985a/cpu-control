@@ -6,6 +6,7 @@ import json
 import time
 from dataclasses import dataclass, field
 
+from .i18n import tk
 from .paths import TELEMETRY_FILE, P, glob, read, read_int
 from .system import SystemInfo
 
@@ -64,8 +65,8 @@ class Sample:
     def limiter(self) -> str | None:
         """Qué límite está frenando al procesador (≥ 95 % de su tope)."""
         worst, label = 0.95, None
-        for name, pair in (("PPT (potencia)", self.ppt), ("TDC (corriente sostenida)", self.tdc),
-                           ("EDC (corriente pico)", self.edc), ("Temperatura", self.thm)):
+        for name, pair in ((tk("PPT (potencia)"), self.ppt), (tk("TDC (corriente sostenida)"), self.tdc),
+                           (tk("EDC (corriente pico)"), self.edc), (tk("Temperatura"), self.thm)):
             if pair and pair[0] is not None and pair[1]:
                 r = pair[0] / pair[1]
                 if r >= worst:
